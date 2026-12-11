@@ -29,3 +29,9 @@ for p in "${series[@]}"; do
     fi
 done
 echo "overlay: $applied applied, $skipped already-applied, $((applied + skipped))/${#series[@]} total"
+
+# Modern Controls: files a patch can't carry (the button icon PNGs), copied over the vendor tree as they are.
+if [[ -d "$ROOT/overlay/files" ]]; then
+    cp -R "$ROOT/overlay/files/." "$VENDOR/"
+    echo "overlay: copied overlay/files"
+fi

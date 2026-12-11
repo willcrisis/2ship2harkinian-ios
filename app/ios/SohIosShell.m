@@ -2815,7 +2815,8 @@ void SohIos_RestoreWindowTo(CGSize target) {
     _zLocked = NO;
     _lastSentLX = _lastSentLY = 0;
     SohIos_PadAxis(SDL_CONTROLLER_AXIS_TRIGGERLEFT, 0);
-    SohIos_PadAxis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 0); // touch R (D-056)
+    SohIos_PadAxis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, 0); // touch ZR (Modern Controls)
+    [self setItemsSlideDir:0];
     SohIos_PadAxis(SDL_CONTROLLER_AXIS_LEFTX, 0);
     SohIos_PadAxis(SDL_CONTROLLER_AXIS_LEFTY, 0);
 }
@@ -2831,22 +2832,28 @@ void SohIos_RestoreWindowTo(CGSize target) {
         }
         return;
     }
-    if ([label isEqualToString:@"A"]) {
-        SohIos_PadButton(SDL_CONTROLLER_BUTTON_A, down);
-    } else if ([label isEqualToString:@"B"]) {
-        SohIos_PadButton(SDL_CONTROLLER_BUTTON_B, down);
+    // Modern Controls: plain pad buttons, which the game's Modern Controls mapping turns into actions.
+    static NSDictionary<NSString*, NSNumber*>* sModernButtons;
+    if (sModernButtons == nil) {
+        sModernButtons = @{
+            @"A" : @(SDL_CONTROLLER_BUTTON_A), @"B" : @(SDL_CONTROLLER_BUTTON_B), @"X" : @(SDL_CONTROLLER_BUTTON_X),
+            @"Y" : @(SDL_CONTROLLER_BUTTON_Y), @"R" : @(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER),
+            @"DU" : @(SDL_CONTROLLER_BUTTON_DPAD_UP), @"DL" : @(SDL_CONTROLLER_BUTTON_DPAD_LEFT),
+            @"DD" : @(SDL_CONTROLLER_BUTTON_DPAD_DOWN), @"DR" : @(SDL_CONTROLLER_BUTTON_DPAD_RIGHT),
+        };
+    }
+    NSNumber* modernButton = sModernButtons[label];
+    if (modernButton != nil) {
+        SohIos_PadButton((SDL_GameControllerButton)modernButton.intValue, down);
+        if ([label isEqualToString:@"R"] && !down) {
+            [self setItemsSlideDir:0]; // the row's slide ends with the press
+        }
+    } else if ([label isEqualToString:@"ZR"]) {
+        SohIos_PadAxis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, down ? 32767 : 0); // use the ready item
     } else if ([label isEqualToString:@"START"]) {
         SohIos_PadButton(SDL_CONTROLLER_BUTTON_START, down);
     } else if ([label isEqualToString:@"L"]) {
-        SohIos_PadButton(SDL_CONTROLLER_BUTTON_LEFTSHOULDER, down);
-    } else if ([label isEqualToString:@"R"]) {
-        // D-056 (reference 9f95004): LUS's default mapping binds N64 R to the
-        // RIGHT TRIGGER only (ControllerDefaultMappings: BTN_R <- AXIS_
-        // TRIGGERRIGHT); RB is unbound. Touch R used to send RB only, so it
-        // was dead out of the box. Drive the trigger like touch Z drives LT,
-        // and keep RB for anyone who bound RB to R as a workaround.
-        SohIos_PadAxis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT, down ? 32767 : 0);
-        SohIos_PadButton(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, down);
+        SohIos_PadButton(SDL_CONTROLLER_BUTTON_LEFTSHOULDER, down); // the shield
     } else if ([label isEqualToString:@"Z"]) {
         // Touchscreen Z (device feedback 2026-07-12): MOMENTARY by default
         // — held exactly while the finger is down. Double-tapping (within
@@ -2872,6 +2879,24 @@ void SohIos_RestoreWindowTo(CGSize target) {
     } else if ([label hasPrefix:@"C"]) {
         [self recomputeCAxes];
     }
+}
+
+// Modern Controls: while Items (R) is held, a slide of the same finger left or right holds D-pad left or right, which
+// steps the item row (and keeps stepping while held). The touch C mask (overlay 0044) would hide a right stick.
+static int sItemsSlideDir = 0;
+static CGFloat sItemsSlideStartX = 0;
+static const CGFloat kItemsSlideStep = 24;
+- (void)setItemsSlideDir:(int)dir {
+    if (dir == sItemsSlideDir) {
+        return;
+    }
+    if (sItemsSlideDir != 0) {
+        SohIos_PadButton(sItemsSlideDir < 0 ? SDL_CONTROLLER_BUTTON_DPAD_LEFT : SDL_CONTROLLER_BUTTON_DPAD_RIGHT, NO);
+    }
+    if (dir != 0) {
+        SohIos_PadButton(dir < 0 ? SDL_CONTROLLER_BUTTON_DPAD_LEFT : SDL_CONTROLLER_BUTTON_DPAD_RIGHT, YES);
+    }
+    sItemsSlideDir = dir;
 }
 
 // C-buttons combine on the right-stick axes; recompute from all held touches.
@@ -2986,6 +3011,19 @@ static Sint16 SohIos_StickValue(CGFloat n) {
     }
 }
 
+// Modern Controls: the action each touch button does, as its face reads.
+static NSString* SohIos_DisplayName(NSString* label) {
+    static NSDictionary<NSString*, NSString*>* sNames;
+    if (sNames == nil) {
+        sNames = @{
+            @"A" : @"Action", @"B" : @"Cancel", @"X" : @"Sword", @"Y" : @"Swap", @"ZR" : @"Use", @"R" : @"Items",
+            @"DU" : @"Mask", @"DL" : @"Ocarina", @"DD" : @"Lens", @"DR" : @"Tatl", @"L" : @"Shield", @"Z" : @"Target",
+            @"START" : @"Pause",
+        };
+    }
+    return sNames[label] ?: label;
+}
+
 // --- Layout customizer ----------------------------------------------------
 static NSString* SohIos_LayoutKey(NSString* label) {
     // CVar-safe keys for glyph labels
@@ -3011,7 +3049,8 @@ static NSString* SohIos_LayoutKey(NSString* label) {
         return;
     }
     _layoutScale = CVarGetFloat("gSohIos.Layout.Scale", 1.0f);
-    for (NSString* key in @[ @"A", @"B", @"CU", @"CD", @"CL", @"CR", @"Z", @"L", @"R", @"START", @"MENU" ]) {
+    for (NSString* key in @[ @"A", @"B", @"X", @"Y", @"ZR", @"R", @"DU", @"DL", @"DD", @"DR", @"Z", @"L", @"START",
+                             @"MENU" ]) {
         float x = CVarGetFloat([NSString stringWithFormat:@"gSohIos.Layout.%@.x", key].UTF8String, -1.0f);
         float y = CVarGetFloat([NSString stringWithFormat:@"gSohIos.Layout.%@.y", key].UTF8String, -1.0f);
         if (x >= 0 && y >= 0) {
@@ -3424,33 +3463,27 @@ static NSString* SohIos_LayoutKey(NSString* label) {
     UIColor* cGreen = [UIColor colorWithRed:0.20 green:0.75 blue:0.35 alpha:0.6];
     UIColor* cGray = [UIColor colorWithWhite:0.6 alpha:0.55];
     UIColor* cRed = [UIColor colorWithRed:0.85 green:0.2 blue:0.2 alpha:0.6];
-    // A/B primary cluster, bottom-right corner (v2: -20% radii per device
-    // feel; program-wide unified layout 2026-07-21, from the Ship of Harkinian port shared
-    // shell / Ghostship device-tuning: cluster up ~20pt off the very corner —
-    // user wants identical defaults across every HM port).
-    CGFloat aX = maxX - 85, aY = maxY - 105;
-    // C-button diamond, above the A/B cluster (kept fully on-screen).
-    CGFloat cX = maxX - 105, cY = maxY - 235;
+    UIColor* cTeal = [UIColor colorWithRed:0.15 green:0.65 blue:0.60 alpha:0.6];
+    // Modern Controls (2ship2harkinian modern-controls fork): the modern controller layout on touch. Labels are
+    // the virtual pad's buttons (SDL positions, Xbox naming); SohIos_DisplayName gives what the player reads.
+    // Face actions, bottom-right: Action (A) under the thumb, Sword (X) left of it, Cancel (B) right, Swap (Y) top.
+    CGFloat aX = maxX - 110, aY = maxY - 110;
+    // The mask/ocarina/lens/Tatl D-pad, left of the face actions.
+    CGFloat dX = maxX - 255, dY = maxY - 125;
     SohButton btns[] = {
-        { CGPointMake(aX, aY), 37, cBlue, @"A" },
-        { CGPointMake(aX - 92, aY - 18), 32, cGreen, @"B" }, // a hair down toward Z (unified layout)
-        { CGPointMake(cX, cY - 38), 27, cYellow, @"C↑" },
-        { CGPointMake(cX, cY + 38), 27, cYellow, @"C↓" },
-        { CGPointMake(cX - 40, cY), 27, cYellow, @"C←" },
-        { CGPointMake(cX + 40, cY), 27, cYellow, @"C→" },
-        // Z below A/B, EQUIDISTANT from both (unified layout, Ghostship
-        // device-tuned): aX-68, not the plain midpoint aX-46 — A and B sit at
-        // different heights (|Z-A|=92.7, |Z-B|=92.2). Thumb-reach beside
-        // jump/attack enables the Z->A slide long-jump class of inputs, and it
-        // clears the iOS edge-gesture zones that ate the old upper-left spot
-        // (the stuck-Z story). zButtonCenter derives Z from here, so the
-        // stick-spawn Z-halo follows automatically.
-        { CGPointMake(aX - 68, maxY - 42), 34, cGray, @"Z" },
-        { CGPointMake(b.origin.x + 80, b.origin.y + 60), 34, cGray, @"L" },
-        { CGPointMake(maxX - 80, b.origin.y + 60), 34, cGray, @"R" },
-        // START and ≡ swapped per device feedback: START bottom-center,
-        // menu button top-center (visible only in intro/pause contexts).
-        { CGPointMake(CGRectGetMidX(b), maxY - 45), 30, cRed, @"START" },
+        { CGPointMake(aX, aY + 46), 34, cBlue, @"A" },
+        { CGPointMake(aX - 58, aY), 34, cGreen, @"X" },
+        { CGPointMake(aX + 56, aY), 28, cRed, @"B" },
+        { CGPointMake(aX, aY - 50), 26, cGray, @"Y" },
+        { CGPointMake(maxX - 72, b.origin.y + 62), 36, cYellow, @"ZR" },
+        { CGPointMake(maxX - 175, b.origin.y + 52), 30, cTeal, @"R" },
+        { CGPointMake(dX, dY - 38), 21, cGray, @"DU" },
+        { CGPointMake(dX - 38, dY), 21, cGray, @"DL" },
+        { CGPointMake(dX, dY + 38), 21, cGray, @"DD" },
+        { CGPointMake(dX + 38, dY), 21, cGray, @"DR" },
+        { CGPointMake(b.origin.x + 75, b.origin.y + 60), 32, cGray, @"L" },
+        { CGPointMake(b.origin.x + 172, b.origin.y + 52), 30, cGray, @"Z" },
+        { CGPointMake(CGRectGetMidX(b), maxY - 45), 26, cRed, @"START" },
         { CGPointMake(CGRectGetMidX(b), b.origin.y + 55), 26, cGray, @"≡" },
     };
     int n = (int)(sizeof(btns) / sizeof(btns[0]));
@@ -3578,11 +3611,8 @@ static NSString* SohIos_LayoutKey(NSString* label) {
     CGContextSetLineWidth(ctx, isZ && _zLocked ? 4 : 3);
     CGContextFillEllipseInRect(ctx, r);
     CGContextStrokeEllipseInRect(ctx, r);
-    BOOL labeled = isZ || [bt.label isEqualToString:@"L"] || [bt.label isEqualToString:@"R"] ||
-                   [bt.label isEqualToString:@"≡"];
-    if (labeled) {
-        [self drawGlyph:bt.label at:bt.center size:20 alpha:0.95];
-    }
+    NSString* name = SohIos_DisplayName(bt.label); // every button names its action
+    [self drawGlyph:name at:bt.center size:MIN(20, bt.radius * 2.2 / MAX(3, (CGFloat)name.length) * 1.6) alpha:0.95];
 }
 
 - (void)sohDrawCanvasRole:(int)role inView:(UIView*)view {
@@ -3645,7 +3675,11 @@ static NSString* SohIos_LayoutKey(NSString* label) {
             CGContextSetLineWidth(ctx, selected ? 3 : 2); // selected button: brighter ring
             CGContextFillEllipseInRect(ctx, r);
             CGContextStrokeEllipseInRect(ctx, r);
-            [self drawGlyph:bt.label at:bt.center size:16 * _layoutScale alpha:glyphA];
+            NSString* name = SohIos_DisplayName(bt.label);
+            [self drawGlyph:name
+                         at:bt.center
+                       size:MIN(16, bt.radius * 2.2 / MAX(3, (CGFloat)name.length) * 1.6) * _layoutScale
+                      alpha:glyphA];
             if (selected && ![bt.label isEqualToString:@"≡"]) {
                 [self drawHideBadgeAt:[self hideBadgeCenterForCenter:bt.center radius:bt.radius] hidden:hidden];
             }
@@ -3879,6 +3913,9 @@ static NSString* SohIos_LayoutKey(NSString* label) {
         SohButton btns[16];
         int n = 0;
         [self buttonRects:btns count:&n];
+        if ([btns[idx].label isEqualToString:@"R"]) {
+            sItemsSlideStartX = p.x;
+        }
         [self hapticTap];
         [self applyButton:btns[idx].label down:YES];
         return 1;
@@ -3918,6 +3955,11 @@ static NSString* SohIos_LayoutKey(NSString* label) {
         int sn = 0;
         [self buttonRects:sbtns count:&sn];
         int boundI = boundIdx.intValue;
+        if (boundI >= 0 && boundI < sn && [sbtns[boundI].label isEqualToString:@"R"]) {
+            CGFloat dx = p.x - sItemsSlideStartX; // Items keeps its press; the slide picks
+            [self setItemsSlideDir:(dx <= -kItemsSlideStep ? -1 : dx >= kItemsSlideStep ? 1 : 0)];
+            return;
+        }
         int nowIdx = [self hitButton:p];
         if (nowIdx >= 0 && nowIdx != boundI) {
             _touchButtons[key] = @(nowIdx);

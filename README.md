@@ -1,5 +1,16 @@
 # 2 Ship 2 Harkinian for iPhone & Apple Vision Pro
 
+> **This is an unofficial fork with Modern Controls.** It is not affiliated with or endorsed by HarbourMasters or
+> rebelancap. For the original iOS port, see [rebelancap/2ship2harkinian-ios](https://github.com/rebelancap/2ship2harkinian-ios).
+>
+> Modern Controls is this fork's only control scheme: one ready item on ZR chosen from an item row, masks on D-pad Up,
+> the ocarina, Lens of Truth and Tatl on the D-pad, and button icons that match your controller. The touch layout
+> follows it: Action, Sword, Cancel and Swap on the right, Use (ready item) and Items (hold, slide to pick), a
+> Mask/Ocarina/Lens/Tatl pad, and Shield and Target on the left. The mod's code is
+> `overlay/patches/0100-mm-modern-controls.patch` and its icons are in `overlay/files/`; it comes from
+> [willcrisis/2ship2harkinian](https://github.com/willcrisis/2ship2harkinian), where it is written with AI assistance
+> (Claude) and play-tested by a person.
+
 Play **The Legend of Zelda: Majora's Mask** on your iPhone and Apple Vision Pro —
 the full three-day cycle with saves, the 2 Ship 2 Harkinian enhancements menu, HD/4K
 texture packs, game controllers and a tunable touch layout, and on Vision Pro a

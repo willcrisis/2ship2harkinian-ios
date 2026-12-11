@@ -1,0 +1,1593 @@
+diff --git a/mm/2s2h/BenGui/BenInputEditorWindow.cpp b/mm/2s2h/BenGui/BenInputEditorWindow.cpp
+index 73779aab6..340d94c49 100644
+--- a/mm/2s2h/BenGui/BenInputEditorWindow.cpp
++++ b/mm/2s2h/BenGui/BenInputEditorWindow.cpp
+@@ -52,6 +52,10 @@ void BenInputEditorWindow::InitElement() {
+     addButtonName(BTN_CUSTOM_OCARINA_DISABLE_SONGS, "Disable Song Detection");
+     addButtonName(BTN_CUSTOM_OCARINA_PITCH_UP, "Pitch Up");
+     addButtonName(BTN_CUSTOM_OCARINA_PITCH_DOWN, "Pitch Down");
++    addButtonName(BTN_CUSTOM_READY_ITEM, "Ready Item");
++    addButtonName(BTN_CUSTOM_ITEM_ROW, "Item Row");
++    addButtonName(BTN_CUSTOM_SWORD, "Sword");
++    addButtonName(BTN_CUSTOM_PREV_ITEM, "Previous Item");
+     addButtonName(0, "None");
+ }
+ 
+@@ -1404,6 +1408,13 @@ void BenInputEditorWindow::DrawPortTabContents(uint8_t portIndex) {
+         DrawButtonLine("M2", portIndex, BTN_CUSTOM_MODIFIER2);
+     }
+ 
++    if (ImGui::CollapsingHeader("Modern Controls", NULL, ImGuiTreeNodeFlags_DefaultOpen)) {
++        DrawButtonLine("Ready Item", portIndex, BTN_CUSTOM_READY_ITEM);
++        DrawButtonLine("Item Row", portIndex, BTN_CUSTOM_ITEM_ROW);
++        DrawButtonLine("Sword", portIndex, BTN_CUSTOM_SWORD);
++        DrawButtonLine("Prev Item", portIndex, BTN_CUSTOM_PREV_ITEM);
++    }
++
+     if (ImGui::CollapsingHeader("Analog Stick", NULL, ImGuiTreeNodeFlags_DefaultOpen)) {
+         DrawStickSection(portIndex, Ship::LEFT);
+     }
+diff --git a/mm/2s2h/BenGui/BenMenu.cpp b/mm/2s2h/BenGui/BenMenu.cpp
+index 784ed67f1..e9af57be2 100644
+--- a/mm/2s2h/BenGui/BenMenu.cpp
++++ b/mm/2s2h/BenGui/BenMenu.cpp
+@@ -6,6 +6,7 @@
+ #include "DeveloperTools/SaveEditor.h"
+ #include "DeveloperTools/CollisionViewer.h"
+ #include "2s2h/Enhancements/Enhancements.h"
++#include "2s2h/Enhancements/Controls/ModernControls.h"
+ #include "2s2h/Enhancements/GfxPatcher/AuthenticGfxPatches.h"
+ #include "2s2h/PresetManager/PresetManager.h"
+ #include "HudEditor.h"
+@@ -1248,6 +1249,12 @@ void BenMenu::AddEnhancements() {
+     AddWidget(path, "Manual Jump", WIDGET_CVAR_CHECKBOX)
+         .CVar("gEnhancements.Player.ManualJump")
+         .Options(CheckboxOptions().Tooltip("Z + A to Jump and B while midair to Jump Attack."));
++    AddWidget(path, "Reset Controller to Modern Controls", WIDGET_BUTTON)
++        .Callback([](WidgetInfo& info) { ModernControlsMapping_Apply(); })
++        .Options(ButtonOptions().Tooltip("Rewrites the controller's buttons to the Modern Controls layout for the "
++                                         "controller connected now (Switch or Xbox/PlayStation), undoing your own "
++                                         "rebinds. It is also written by itself when another kind of controller is "
++                                         "connected."));
+     AddWidget(path, "Dpad Equips", WIDGET_CVAR_CHECKBOX)
+         .CVar("gEnhancements.Dpad.DpadEquips")
+         .Options(CheckboxOptions().Tooltip("Allows you to equip items to your D-pad."));
+diff --git a/mm/2s2h/BenPort.cpp b/mm/2s2h/BenPort.cpp
+index 197ae634a..00c512ced 100644
+--- a/mm/2s2h/BenPort.cpp
++++ b/mm/2s2h/BenPort.cpp
+@@ -174,6 +174,10 @@ OTRGlobals::OTRGlobals() {
+         BTN_CUSTOM_OCARINA_DISABLE_SONGS,
+         BTN_CUSTOM_OCARINA_PITCH_UP,
+         BTN_CUSTOM_OCARINA_PITCH_DOWN,
++        BTN_CUSTOM_READY_ITEM,
++        BTN_CUSTOM_ITEM_ROW,
++        BTN_CUSTOM_SWORD,
++        BTN_CUSTOM_PREV_ITEM,
+     }));
+     context->InitControlDeck(controlDeck);
+     context->InitResourceManager({ portArchivePath }, {}, 3, true);
+diff --git a/mm/2s2h/BenPort.h b/mm/2s2h/BenPort.h
+index b6acbabca..f53b2495e 100644
+--- a/mm/2s2h/BenPort.h
++++ b/mm/2s2h/BenPort.h
+@@ -16,6 +16,12 @@
+ #define BTN_CUSTOM_OCARINA_PITCH_UP ((CONTROLLERBUTTONS_T)0x00400000)
+ #define BTN_CUSTOM_OCARINA_PITCH_DOWN ((CONTROLLERBUTTONS_T)0x00800000)
+ 
++// Modern Controls (Enhancements/Controls)
++#define BTN_CUSTOM_READY_ITEM ((CONTROLLERBUTTONS_T)0x01000000)
++#define BTN_CUSTOM_ITEM_ROW ((CONTROLLERBUTTONS_T)0x02000000)
++#define BTN_CUSTOM_SWORD ((CONTROLLERBUTTONS_T)0x04000000)
++#define BTN_CUSTOM_PREV_ITEM ((CONTROLLERBUTTONS_T)0x08000000)
++
+ #define GAME_REGION_NTSC 0
+ #define GAME_REGION_PAL 1
+ 
+diff --git a/mm/2s2h/Enhancements/Controls/ModernControls.cpp b/mm/2s2h/Enhancements/Controls/ModernControls.cpp
+new file mode 100644
+index 000000000..0a4b2a265
+--- /dev/null
++++ b/mm/2s2h/Enhancements/Controls/ModernControls.cpp
+@@ -0,0 +1,396 @@
++#include "ModernControls.h"
++
++#include <libultraship/bridge/consolevariablebridge.h>
++#include <libultraship/libultraship.h>
++#include <string>
++#include "2s2h/BenPort.h"
++#include "2s2h/GameInteractor/GameInteractor.h"
++#include "2s2h/ShipInit.hpp"
++
++extern "C" {
++#include "z64.h"
++#include "functions.h"
++#include "macros.h"
++#include "variables.h"
++#include "overlays/kaleido_scope/ovl_kaleido_scope/z_kaleido_scope.h"
++void Player_UseItem(PlayState* play, Player* player, ItemId item);
++s32 Player_UpperAction_7(Player* thisx, PlayState* play);
++s32 Player_UpperAction_8(Player* thisx, PlayState* play);
++void Player_DetachHeldActor(PlayState* play, Player* thisx);
++}
++
++using namespace ModernControls;
++
++static_assert(kBtnCustomReadyItem == BTN_CUSTOM_READY_ITEM);
++static_assert(kBtnCustomItemRow == BTN_CUSTOM_ITEM_ROW);
++static_assert(kBtnCustomSword == BTN_CUSTOM_SWORD);
++static_assert(kBtnCustomPrevItem == BTN_CUSTOM_PREV_ITEM);
++static_assert(kBtnCLeft == BTN_CLEFT && kBtnCUp == BTN_CUP && kBtnCDown == BTN_CDOWN && kBtnCRight == BTN_CRIGHT);
++static_assert(kBtnB == BTN_B && kBtnA == BTN_A && kBtnZ == BTN_Z && kBtnR == BTN_R);
++static_assert(kBtnDUp == BTN_DUP && kBtnDDown == BTN_DDOWN && kBtnDLeft == BTN_DLEFT && kBtnDRight == BTN_DRIGHT);
++
++// The 2Ship options Modern Controls is built on: always on in this fork.
++static const char* const sDependencies[] = {
++    "gEnhancements.Dpad.DpadEquips",
++    "gEnhancements.Camera.FreeLook.Enable",
++    "gEnhancements.Camera.FirstPerson.RightStickEnabled",
++    "gEnhancements.Playback.CustomizeOcarinaControls",
++    "gEnhancements.Playback.NoDropOcarinaInput", // notes play on the first frame of a press
++};
++
++static void EnsureDependencies() {
++    bool changed = false;
++    for (const char* dep : sDependencies) {
++        if (!CVarGetInteger(dep, 0)) {
++            CVarSetInteger(dep, 1);
++            ShipInit::Init(dep); // registers that option's own hooks
++            changed = true;
++        }
++    }
++    if (changed) {
++        Ship::Context::GetRawInstance()->GetWindow()->GetGui()->SaveConsoleVariablesNextFrame();
++    }
++}
++
++// The layout is written for the kind of controller connected (Switch or Xbox/PlayStation), and again whenever another
++// kind is connected; the player's own rebinds stay until then.
++#define CVAR_LAYOUT_FAMILY "gModernControls.LayoutFamily"
++static void FollowControllerFamily() {
++    int family = ModernControls_ConnectedFamily();
++    if (family >= 0 && family != CVarGetInteger(CVAR_LAYOUT_FAMILY, -1)) {
++        ModernControlsMapping_Apply();
++        CVarSetInteger(CVAR_LAYOUT_FAMILY, family);
++        Ship::Context::GetRawInstance()->GetWindow()->GetGui()->SaveConsoleVariablesNextFrame();
++    }
++}
++
++extern "C" int ModernControls_IsOn(void) {
++    return 1; // this fork's only control scheme
++}
++
++// ---- The ready item (C-Left; Majora's shares C-button items across forms) ----
++
++static uint8_t sPrevReadySlot = SLOT_NONE;
++
++static uint8_t EquipItemForSlot(uint8_t slot) {
++    uint8_t item = gSaveContext.save.saveInfo.inventory.items[slot];
++    switch (item) { // as the pause menu equips magic arrows: the bow with that arrow
++        case ITEM_ARROW_FIRE:
++            return ITEM_BOW_FIRE;
++        case ITEM_ARROW_ICE:
++            return ITEM_BOW_ICE;
++        case ITEM_ARROW_LIGHT:
++            return ITEM_BOW_LIGHT;
++        default:
++            return item;
++    }
++}
++
++// A bottle in use writes what it caught into the slot its C button holds when the action ends; changing the ready item
++// meanwhile would overwrite another item.
++static bool ReadyItemLocked() {
++    Player* player = gPlayState != NULL ? GET_PLAYER(gPlayState) : NULL;
++    return player != NULL && player->heldItemAction >= PLAYER_IA_BOTTLE_MIN &&
++           player->heldItemAction <= PLAYER_IA_BOTTLE_FAIRY;
++}
++
++void ModernControls_EquipReadySlot(uint8_t slot) {
++    uint8_t current = C_SLOT_EQUIP(0, EQUIP_SLOT_C_LEFT);
++    if (ReadyItemLocked() || slot == SLOT_NONE || gSaveContext.save.saveInfo.inventory.items[slot] == ITEM_NONE) {
++        return;
++    }
++    if (slot != current) {
++        sPrevReadySlot = current;
++    }
++    BUTTON_ITEM_EQUIP(0, EQUIP_SLOT_C_LEFT) = EquipItemForSlot(slot);
++    C_SLOT_EQUIP(0, EQUIP_SLOT_C_LEFT) = slot;
++    Interface_LoadItemIcon(gPlayState, EQUIP_SLOT_C_LEFT);
++}
++
++// ---- Gameplay input ----
++
++static bool sInjectDpadUp = false; // a tap of D-pad Up: one press of the mask slot, given to the next input
++
++// An item or the drawn sword and shield in hand (put away by cancel, with no swing).
++static bool PlayerHoldsSomething(Player* player) {
++    return player->heldItemAction != PLAYER_IA_NONE && player->heldItemId != ITEM_NONE;
++}
++
++// A lit bomb or bombchu in hand goes back to the inventory: the actor is removed before it explodes and the ammo
++// it took is given back.
++static bool PutBackHeldExplosive(Player* player) {
++    PlayerExplosive explosive = Player_GetExplosiveHeld(player);
++    if (player->heldActor == NULL ||
++        (explosive != PLAYER_EXPLOSIVE_BOMB && explosive != PLAYER_EXPLOSIVE_BOMBCHU)) {
++        return false;
++    }
++    Actor_Kill(player->heldActor);
++    Player_DetachHeldActor(gPlayState, player);
++    Inventory_ChangeAmmo(explosive == PLAYER_EXPLOSIVE_BOMB ? ITEM_BOMB : ITEM_BOMBCHU, 1);
++    return true;
++}
++
++static bool PlayerAiming(Player* player) { // as ActiveItemOnB.cpp: aiming box, or a first-person item drawn or firing
++    return player->unk_AA5 == PLAYER_UNKAA5_3 ||
++           (player->unk_AA5 == PLAYER_UNKAA5_0 &&
++            (player->upperActionFunc == Player_UpperAction_7 || player->upperActionFunc == Player_UpperAction_8));
++}
++
++static void OnPassPlayerInputs(Input* input) {
++    Player* player = GET_PLAYER(gPlayState);
++    uint32_t cancelPressed = input->press.button & BTN_B;
++    uint32_t cancelHeld = input->cur.button & BTN_B;
++
++    if ((input->press.button & BTN_CUSTOM_PREV_ITEM) && sPrevReadySlot != SLOT_NONE) {
++        ModernControls_EquipReadySlot(sPrevReadySlot);
++    }
++
++    input->cur.button = TranslateGameplayButtons(input->cur.button);
++    input->press.button = TranslateGameplayButtons(input->press.button);
++    input->rel.button = TranslateGameplayButtons(input->rel.button);
++
++    if (sInjectDpadUp) {
++        input->cur.button |= BTN_DUP;
++        input->press.button |= BTN_DUP;
++        sInjectDpadUp = false;
++    }
++
++    if (player == NULL || !(cancelPressed || cancelHeld)) {
++        return;
++    }
++    // Human form only: the other forms' B is their own move, which cancel never starts.
++    bool human = player->transformation == PLAYER_FORM_HUMAN;
++    if (cancelPressed && human && PutBackHeldExplosive(player)) {
++        return;
++    }
++    if (cancelPressed && human && (PlayerAiming(player) || PlayerHoldsSomething(player))) {
++        // The game's own B would swing the sword on the way out of the bow or hookshot; this only puts away.
++        Player_UseItem(gPlayState, player, ITEM_NONE);
++        return;
++    }
++    CancelContext c{};
++    c.firstPerson = player->unk_AA5 == PLAYER_UNKAA5_1 || player->unk_AA5 == PLAYER_UNKAA5_2;
++    if (PassCancel(c)) {
++        input->cur.button |= cancelHeld;
++        input->press.button |= cancelPressed;
++    }
++}
++
++// ---- The rows ----
++
++static std::vector<RowEntry> sRow;
++static int sRowIndex = -1;
++static bool sRowOpen = false;
++static bool sRowIsMasks = false;
++static bool sFrozeGame = false;
++static bool sPrevFrameAdv = false;
++static HoldTracker sMaskButton;
++static RepeatStepper sRowStepper;
++
++// Free play, with the HUD's item buttons not all switched off. Not C-Left's own status: the game greys it whenever the
++// current form can't use the ready item, which is exactly when the row is needed.
++static bool GameplayAllowsRow() {
++    if (gPlayState == NULL || GET_PLAYER(gPlayState) == NULL) {
++        return false;
++    }
++    bool anyItemButton = false;
++    for (int b = EQUIP_SLOT_B; b <= EQUIP_SLOT_C_RIGHT; b++) {
++        anyItemButton |= gSaveContext.buttonStatus[b] != BTN_DISABLED;
++    }
++    return anyItemButton && !IS_PAUSED(&gPlayState->pauseCtx) && gPlayState->msgCtx.msgMode == MSGMODE_NONE &&
++           gPlayState->csCtx.state == CS_STATE_IDLE && gPlayState->gameOverCtx.state == GAMEOVER_INACTIVE &&
++           gPlayState->transitionTrigger == TRANS_TRIGGER_OFF && !Player_InCsMode(gPlayState);
++}
++
++static bool UsableByForm(uint8_t item) {
++    uint8_t asEquipped = item;
++    return asEquipped < ARRAY_COUNT(gPlayerFormItemRestrictions[0]) &&
++           gPlayerFormItemRestrictions[GET_PLAYER_FORM][asEquipped];
++}
++
++static std::vector<RowEntry> BuildItemRow() {
++    return BuildRow(gSaveContext.save.saveInfo.inventory.items, SLOT_BOTTLE_6 + 1, [](uint8_t slot, uint8_t item) {
++        return slot != SLOT_OCARINA && slot != SLOT_LENS_OF_TRUTH && UsableByForm(item); // both are on the D-pad
++    });
++}
++
++static std::vector<RowEntry> BuildMaskRow() {
++    return BuildRow(gSaveContext.save.saveInfo.inventory.items, SLOT_MASK_FIERCE_DEITY + 1,
++                    [](uint8_t slot, uint8_t item) {
++                        return slot >= SLOT_MASK_POSTMAN && UsableByForm(item);
++                    });
++}
++
++static void CloseRow() {
++    if (sFrozeGame && gPlayState != NULL) {
++        gPlayState->frameAdvCtx.enabled = sPrevFrameAdv;
++    }
++    sFrozeGame = false;
++    sRowOpen = false;
++    sRow.clear();
++    sRowIndex = -1;
++}
++
++static void OpenRow(bool masks) {
++    std::vector<RowEntry> row = masks ? BuildMaskRow() : BuildItemRow();
++    uint8_t current =
++        masks ? DPAD_SLOT_EQUIP(0, EQUIP_SLOT_D_UP) : C_SLOT_EQUIP(0, EQUIP_SLOT_C_LEFT);
++    int index = OpenIndex(row, current);
++    if (index < 0) {
++        return; // an empty row opens nowhere and freezes nothing
++    }
++    sRow = std::move(row);
++    sRowIndex = index;
++    sRowIsMasks = masks;
++    sRowOpen = true;
++    sInjectDpadUp = false;
++    sRowStepper = RepeatStepper{};
++    sPrevFrameAdv = gPlayState->frameAdvCtx.enabled;
++    gPlayState->frameAdvCtx.enabled = true; // Play_Update skips the world; drawing goes on
++    sFrozeGame = true;
++    Audio_PlaySfx(NA_SE_SY_DECIDE);
++}
++
++static void PickRow() {
++    if (sRowIndex >= 0 && sRowIndex < (int)sRow.size()) {
++        RowEntry e = sRow[sRowIndex];
++        if (sRowIsMasks) {
++            DPAD_BUTTON_ITEM_EQUIP(0, EQUIP_SLOT_D_UP) = e.item;
++            DPAD_SLOT_EQUIP(0, EQUIP_SLOT_D_UP) = e.slot;
++            Interface_Dpad_LoadItemIcon(gPlayState, EQUIP_SLOT_D_UP);
++        } else {
++            ModernControls_EquipReadySlot(e.slot);
++        }
++    }
++    CloseRow();
++}
++
++static void StepRow(const Input* in) {
++    // The D-pad or either stick past half deflection; held, it scrolls on as menus do.
++    s8 stickX = (in->cur.right_stick_x <= -40 || in->cur.right_stick_x >= 40) ? in->cur.right_stick_x : in->cur.stick_x;
++    int dir = (in->cur.button & BTN_DLEFT) ? -1 : (in->cur.button & BTN_DRIGHT) ? 1 : stickX <= -40 ? -1 : stickX >= 40 ? 1 : 0;
++    int next = StepIndex(sRowIndex, sRowStepper.Update(dir), (int)sRow.size());
++    if (next != sRowIndex) {
++        sRowIndex = next;
++        Audio_PlaySfx(NA_SE_SY_CURSOR);
++    }
++}
++
++// The fixed D-pad items: the ocarina on Left and the Lens of Truth on Down, put back whenever owned.
++static void ReserveDpadSlot(u8 dpadButton, u8 slot, u8 item) {
++    if (gSaveContext.save.saveInfo.inventory.items[slot] == item && DPAD_BUTTON_ITEM_EQUIP(0, dpadButton) != item) {
++        DPAD_BUTTON_ITEM_EQUIP(0, dpadButton) = item;
++        DPAD_SLOT_EQUIP(0, dpadButton) = slot;
++        Interface_Dpad_LoadItemIcon(gPlayState, dpadButton);
++    }
++}
++
++// Runs before the game's own update (OnGameStateMainStart), on this frame's input: a Start that closes the row reaches
++// the pause menu this frame, and the right stick can be taken from the camera while the row is open.
++static void OnGameStateMainStart() {
++    FollowControllerFamily();
++    if (gPlayState == NULL) {
++        return;
++    }
++    Input* in = CONTROLLER1(&gPlayState->state);
++    bool allowed = GameplayAllowsRow();
++
++    // In the pause menu ZR equips what the cursor is on: an item as the ready item (C-Left), a mask to the mask slot.
++    PauseContext* pauseCtx = &gPlayState->pauseCtx;
++    if (IS_PAUSED(pauseCtx) && pauseCtx->state == PAUSE_STATE_MAIN && (in->press.button & BTN_CUSTOM_READY_ITEM)) {
++        u32 equipButton = pauseCtx->pageIndex == PAUSE_ITEM ? BTN_CLEFT : pauseCtx->pageIndex == PAUSE_MASK ? BTN_DUP : 0;
++        in->press.button |= equipButton;
++        in->cur.button |= equipButton;
++    }
++
++    if (sRowOpen) {
++        // Start, or anything that takes the game away from free play, closes the row without a pick.
++        if ((in->press.button & BTN_START) || gPlayState->msgCtx.msgMode != MSGMODE_NONE ||
++            gPlayState->csCtx.state != CS_STATE_IDLE || gPlayState->transitionTrigger != TRANS_TRIGGER_OFF) {
++            CloseRow();
++            sMaskButton = HoldTracker{};
++            return;
++        }
++        StepRow(in);
++        if (!sRowIsMasks && !(in->cur.button & BTN_CUSTOM_ITEM_ROW)) {
++            PickRow();
++        }
++    } else if (allowed && !ReadyItemLocked() && (in->press.button & BTN_CUSTOM_ITEM_ROW)) {
++        OpenRow(false);
++    }
++
++    if (!allowed && !sRowOpen) {
++        sMaskButton = HoldTracker{};
++    } else {
++        switch (sMaskButton.Update(in->cur.button & BTN_DUP, kHoldThresholdFrames)) {
++            case HoldEvent::Tap:
++                sInjectDpadUp = true;
++                break;
++            case HoldEvent::Open:
++                if (!sRowOpen) {
++                    OpenRow(true);
++                }
++                break;
++            case HoldEvent::Pick:
++                if (sRowOpen && sRowIsMasks) {
++                    PickRow();
++                }
++                break;
++            default:
++                break;
++        }
++    }
++
++    if (allowed) {
++        ReserveDpadSlot(EQUIP_SLOT_D_LEFT, SLOT_OCARINA, ITEM_OCARINA_OF_TIME);
++        ReserveDpadSlot(EQUIP_SLOT_D_DOWN, SLOT_LENS_OF_TRUTH, ITEM_LENS_OF_TRUTH);
++    }
++    if (sRowOpen) { // the row has the stick: the camera (still updated while frozen) must not turn
++        in->cur.right_stick_x = 0;
++        in->cur.right_stick_y = 0;
++    }
++}
++
++ModernRowView ModernControls_GetRowView() {
++    return { sRowOpen, &sRow, sRowIndex, sRowIsMasks };
++}
++
++void RegisterModernControls() {
++    EnsureDependencies();
++    COND_HOOK(OnPassPlayerInputs, true, OnPassPlayerInputs);
++    // Cancel puts away in human form, so A no longer offers "Put Away" there.
++    COND_VB_SHOULD(VB_SHOULD_PUTAWAY, true, {
++        if (GET_PLAYER(gPlayState)->transformation == PLAYER_FORM_HUMAN) {
++            *should = false;
++        }
++    });
++    // Pause menu: on the Item page nothing goes to the D-pad (its slots are fixed or Tatl's), and the ocarina and the
++    // Lens of Truth, which have their own D-pad buttons, never become the ready item; on the Mask page masks go to
++    // D-pad Up only.
++    COND_VB_SHOULD(VB_KALEIDO_EQUIP_ITEM_TO_BUTTON, true, {
++        va_arg(args, int); // cursorSlot
++        u16 cursorItem = va_arg(args, int);
++        PauseContext* pauseCtx = &gPlayState->pauseCtx;
++        bool toDpad = pauseCtx->equipTargetCBtn >= PAUSE_EQUIP_D_RIGHT && pauseCtx->equipTargetCBtn <= PAUSE_EQUIP_D_UP;
++        if (pauseCtx->pageIndex == PAUSE_MASK) { // masks go to the mask slot (D-pad Up) only
++            if (toDpad && pauseCtx->equipTargetCBtn != PAUSE_EQUIP_D_UP) {
++                Audio_PlaySfx(NA_SE_SY_ERROR);
++                *should = false;
++            }
++            return;
++        }
++        if (pauseCtx->pageIndex != PAUSE_ITEM) {
++            return;
++        }
++        bool fixedItem = cursorItem == ITEM_OCARINA_OF_TIME || cursorItem == ITEM_LENS_OF_TRUTH;
++        if (toDpad || fixedItem) {
++            Audio_PlaySfx(NA_SE_SY_ERROR);
++            *should = false;
++        }
++    });
++    COND_HOOK(OnGameStateMainStart, true, OnGameStateMainStart);
++    COND_HOOK(OnPlayDestroy, true, []() { CloseRow(); });
++    COND_HOOK(OnSceneInit, true, [](s8, s8) { CloseRow(); });
++}
++
++static RegisterShipInitFunc initFunc(RegisterModernControls);
+diff --git a/mm/2s2h/Enhancements/Controls/ModernControls.h b/mm/2s2h/Enhancements/Controls/ModernControls.h
+new file mode 100644
+index 000000000..1b9cf8c7e
+--- /dev/null
++++ b/mm/2s2h/Enhancements/Controls/ModernControls.h
+@@ -0,0 +1,48 @@
++#pragma once
++// Modern Controls: the remake-style controller scheme (spec: docs/superpowers/specs/2026-12-10-modern-controls-design.md
++// in the item-wheel-mod project). Functions shared by ModernControls*.cpp and the menus.
++
++
++#ifdef __cplusplus
++#include <cstdint>
++#include <vector>
++#include "ModernControlsLogic.h"
++
++// Mapping (ModernControlsMapping.cpp)
++void ModernControlsMapping_Apply(); // writes port 1's gamepad mapping for the connected controller's family
++
++// The ready item: the current form's C-Left, written as the pause menu's equip writes it.
++void ModernControls_EquipReadySlot(uint8_t slot);
++
++// What the HUD draws while a row is open.
++struct ModernRowView {
++    bool open;
++    const std::vector<ModernControls::RowEntry>* entries;
++    int index;
++    bool masks;
++};
++ModernRowView ModernControls_GetRowView();
++
++extern "C" {
++#endif
++
++struct PlayState;
++int ModernControls_IsOn(void);
++void ModernControlsHud_Draw(struct PlayState* play);
++void ModernControls_DrawReadyItem(struct PlayState* play); // z_parameter.c
++
++// Button icons (ModernControlsGlyphs.cpp). A glyph is ModernControls::Glyph as an int; 0 is none.
++#define MODERN_FAMILY_XBOX 0
++#define MODERN_FAMILY_PLAYSTATION 1
++#define MODERN_FAMILY_SWITCH 2
++int ModernControls_Family(void);          // for icons: Xbox when no gamepad is connected
++int ModernControls_ConnectedFamily(void); // -1 when no gamepad is connected
++const char* ModernControls_GlyphTexture(int glyph); // a 16x16 IA8 texture's resource path, or NULL
++void ModernControls_GlyphColor(int glyph, unsigned char* r, unsigned char* g, unsigned char* b);
++int ModernControls_TextButtonGlyph(unsigned char character, int songText);
++int ModernControls_IsSongText(const char* chars, int count);
++const char* ModernControls_OcarinaNoteTexture(int buttonIndex, const char* original);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/mm/2s2h/Enhancements/Controls/ModernControlsGlyphs.cpp b/mm/2s2h/Enhancements/Controls/ModernControlsGlyphs.cpp
+new file mode 100644
+index 000000000..ae55283e0
+--- /dev/null
++++ b/mm/2s2h/Enhancements/Controls/ModernControlsGlyphs.cpp
+@@ -0,0 +1,90 @@
++#include "ModernControls.h"
++
++#include <SDL2/SDL.h>
++#include <string>
++
++// Which button icons to show: those of the first connected gamepad's family. The icons are textures in 2ship.o2r
++// (mm/assets/custom/textures/modern_controls, drawn by tools/make_modern_controls_icons.py), named by resource path.
++
++using ModernControls::Glyph;
++
++extern "C" int ModernControls_ConnectedFamily(void) {
++    for (int i = 0; i < SDL_NumJoysticks(); i++) {
++        if (!SDL_IsGameController(i)) {
++            continue;
++        }
++        switch (SDL_GameControllerTypeForIndex(i)) { // the first gamepad decides
++            case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO:
++#if SDL_VERSION_ATLEAST(2, 24, 0)
++            case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
++            case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
++            case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
++#endif
++                return MODERN_FAMILY_SWITCH;
++            case SDL_CONTROLLER_TYPE_PS3:
++            case SDL_CONTROLLER_TYPE_PS4:
++            case SDL_CONTROLLER_TYPE_PS5:
++                return MODERN_FAMILY_PLAYSTATION;
++            default:
++                return MODERN_FAMILY_XBOX;
++        }
++    }
++    return -1;
++}
++
++extern "C" int ModernControls_Family(void) {
++    int family = ModernControls_ConnectedFamily();
++    return family >= 0 ? family : MODERN_FAMILY_XBOX;
++}
++
++static bool Nintendo() {
++    return ModernControls_Family() == MODERN_FAMILY_SWITCH;
++}
++
++extern "C" const char* ModernControls_GlyphTexture(int glyph) {
++    static const char* const sFamilies[] = { "xbox", "ps", "switch" };
++    static const char* const sNames[] = { nullptr, "south", "east", "west", "north", "lb", "rb", "lt", "rt", "dright" };
++    static std::string sPaths[3][10];
++    if (glyph <= (int)Glyph::None || glyph > (int)Glyph::DRight) {
++        return nullptr;
++    }
++    int family = ModernControls_Family();
++    std::string& path = sPaths[family][glyph];
++    if (path.empty()) {
++        path = std::string("__OTR__textures/modern_controls/") + sFamilies[family] + "_" + sNames[glyph];
++    }
++    return path.c_str();
++}
++
++// Each family's own face-button colours; shoulders and the D-pad in light grey.
++extern "C" void ModernControls_GlyphColor(int glyph, u8* r, u8* g, u8* b) {
++    static const u8 sFace[3][4][3] = {
++        { { 96, 200, 80 }, { 230, 70, 60 }, { 70, 130, 240 }, { 240, 200, 40 } },    // Xbox: A B X Y
++        { { 120, 150, 240 }, { 240, 80, 90 }, { 230, 120, 200 }, { 60, 200, 160 } }, // PlayStation: × ○ □ △
++        { { 220, 220, 220 }, { 220, 220, 220 }, { 220, 220, 220 }, { 220, 220, 220 } },
++    };
++    u8 grey = 210;
++    *r = *g = *b = grey;
++    if (glyph >= (int)Glyph::South && glyph <= (int)Glyph::North) {
++        const u8* c = sFace[ModernControls_Family()][glyph - (int)Glyph::South];
++        *r = c[0];
++        *g = c[1];
++        *b = c[2];
++    }
++}
++
++extern "C" int ModernControls_TextButtonGlyph(u8 character, int songText) {
++    return (int)ModernControls::TextButtonGlyph(character, Nintendo(), songText != 0);
++}
++
++extern "C" int ModernControls_IsSongText(const char* chars, int count) {
++    return ModernControls::IsSongText(reinterpret_cast<const uint8_t*>(chars), count > 0 ? (size_t)count : 0);
++}
++
++extern "C" const char* ModernControls_OcarinaNoteTexture(int buttonIndex, const char* original) {
++    if (!ModernControls_IsOn()) {
++        return original;
++    }
++    const char* tex = ModernControls_GlyphTexture((int)ModernControls::OcarinaNoteGlyph(buttonIndex, Nintendo()));
++    return tex != nullptr ? tex : original;
++}
+diff --git a/mm/2s2h/Enhancements/Controls/ModernControlsHud.cpp b/mm/2s2h/Enhancements/Controls/ModernControlsHud.cpp
+new file mode 100644
+index 000000000..e655b637d
+--- /dev/null
++++ b/mm/2s2h/Enhancements/Controls/ModernControlsHud.cpp
+@@ -0,0 +1,97 @@
++#include "ModernControls.h"
++#include "2s2h/Enhancements/FrameInterpolation/FrameInterpolation.h"
++
++extern "C" {
++#include "z64.h"
++#include "functions.h"
++#include "macros.h"
++#include "variables.h"
++#include "interface/parameter_static/parameter_static.h"
++// BenPort.h declares these for C only
++int16_t OTRGetRectDimensionFromLeftEdge(float v);
++int16_t OTRGetRectDimensionFromRightEdge(float v);
++}
++
++// The open row, in the middle of the screen over a darkened game: a strip of item icons that scrolls behind a fixed
++// square, the pause menu's equipped-item outline, around the chosen one. Drawn with the game's own textures on the overlay display
++// list, so it scales with the HUD like the C-buttons do.
++
++static constexpr s16 kIconSize = 20;
++static constexpr s16 kChosenSize = 30; // 1.25x
++static constexpr s16 kSpacing = 28;
++static constexpr s16 kCenterX = SCREEN_WIDTH / 2;
++static constexpr s16 kCenterY = SCREEN_HEIGHT / 2;
++static constexpr int kVisible = 9;        // icons shown around the chosen one
++static constexpr u8 kDarkenAlpha = 140;   // the overlay over the game while a row is open
++static constexpr s16 kCursorSize = 36;    // the square around the chosen icon
++
++static void DarkenScreen(PlayState* play) {
++    OPEN_DISPS(play->state.gfxCtx);
++    gDPPipeSync(OVERLAY_DISP++);
++    gDPSetRenderMode(OVERLAY_DISP++, G_RM_XLU_SURF, G_RM_XLU_SURF2);
++    gDPSetCombineMode(OVERLAY_DISP++, G_CC_PRIMITIVE, G_CC_PRIMITIVE);
++    gDPSetPrimColor(OVERLAY_DISP++, 0, 0, 0, 0, 0, kDarkenAlpha);
++    gDPFillWideRectangle(OVERLAY_DISP++, OTRGetRectDimensionFromLeftEdge(0), 0,
++                         OTRGetRectDimensionFromRightEdge(SCREEN_WIDTH), SCREEN_HEIGHT);
++    CLOSE_DISPS(play->state.gfxCtx);
++    Gfx_SetupDL39_Overlay(play->state.gfxCtx); // back to the HUD's textured drawing
++}
++
++// The chosen icon in its own colours; the others smaller and dimmed.
++static void DrawIcon(PlayState* play, uint8_t item, s16 centerX, s16 size, u8 shade) {
++    if (item >= ARRAY_COUNT(gItemIcons)) {
++        return;
++    }
++    s16 left = centerX - size / 2;
++    s16 top = kCenterY - size / 2;
++    s16 scale = (ICON_ITEM_TEX_WIDTH << 10) / size;
++
++    OPEN_DISPS(play->state.gfxCtx);
++    gDPPipeSync(OVERLAY_DISP++);
++    gDPSetPrimColor(OVERLAY_DISP++, 0, 0, shade, shade, shade, 255);
++    gDPSetCombineMode(OVERLAY_DISP++, G_CC_MODULATEIA_PRIM, G_CC_MODULATEIA_PRIM);
++    gDPLoadTextureBlock(OVERLAY_DISP++, gItemIcons[item], G_IM_FMT_RGBA, G_IM_SIZ_32b, ICON_ITEM_TEX_WIDTH,
++                        ICON_ITEM_TEX_HEIGHT, 0, G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK,
++                        G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
++    gSPTextureRectangle(OVERLAY_DISP++, left << 2, top << 2, (left + size) << 2, (top + size) << 2, G_TX_RENDERTILE, 0,
++                        0, scale, scale);
++    CLOSE_DISPS(play->state.gfxCtx);
++}
++
++// The pause menu's equipped-item square (32x32 IA8), fixed around the chosen icon.
++static void DrawCursor(PlayState* play) {
++    s16 left = kCenterX - kCursorSize / 2;
++    s16 top = kCenterY - kCursorSize / 2;
++    s16 scale = (32 << 10) / kCursorSize;
++
++    OPEN_DISPS(play->state.gfxCtx);
++    gDPPipeSync(OVERLAY_DISP++);
++    gDPSetCombineMode(OVERLAY_DISP++, G_CC_MODULATEIA_PRIM, G_CC_MODULATEIA_PRIM);
++    gDPSetPrimColor(OVERLAY_DISP++, 0, 0, 255, 255, 255, 255);
++    gDPLoadTextureBlock(OVERLAY_DISP++, gEquippedItemOutlineTex, G_IM_FMT_IA, G_IM_SIZ_8b, 32, 32, 0,
++                        G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD,
++                        G_TX_NOLOD);
++    gSPTextureRectangle(OVERLAY_DISP++, left << 2, top << 2, (left + kCursorSize) << 2, (top + kCursorSize) << 2,
++                        G_TX_RENDERTILE, 0, 0, scale, scale);
++    gDPPipeSync(OVERLAY_DISP++);
++    CLOSE_DISPS(play->state.gfxCtx);
++}
++
++extern "C" void ModernControlsHud_Draw(PlayState* play) {
++    ModernRowView row = ModernControls_GetRowView();
++    if (!row.open || row.entries == nullptr || row.index < 0) {
++        return;
++    }
++    DarkenScreen(play);
++    DrawCursor(play); // behind the icons: the square's translucent middle must not dim the chosen one
++
++    const auto& entries = *row.entries;
++    int first = std::max(0, row.index - kVisible / 2);
++    int last = std::min((int)entries.size() - 1, row.index + kVisible / 2);
++    // The chosen icon stays in the middle and the row moves behind the cursor.
++    for (int i = first; i <= last; i++) {
++        s16 x = kCenterX + (i - row.index) * kSpacing;
++        bool chosen = i == row.index;
++        DrawIcon(play, entries[i].item, x, chosen ? kChosenSize : kIconSize, chosen ? 255 : 130);
++    }
++}
+diff --git a/mm/2s2h/Enhancements/Controls/ModernControlsLogic.cpp b/mm/2s2h/Enhancements/Controls/ModernControlsLogic.cpp
+new file mode 100644
+index 000000000..d60c2800e
+--- /dev/null
++++ b/mm/2s2h/Enhancements/Controls/ModernControlsLogic.cpp
+@@ -0,0 +1,133 @@
++#include "ModernControlsLogic.h"
++
++#include <algorithm>
++#include <cstdlib>
++
++namespace ModernControls {
++
++std::vector<RowEntry> BuildRow(const uint8_t* slotItems, size_t count,
++                               const std::function<bool(uint8_t slot, uint8_t item)>& include) {
++    std::vector<RowEntry> row;
++    for (size_t s = 0; s < count; s++) {
++        uint8_t item = slotItems[s];
++        if (item != kItemNone && include(uint8_t(s), item)) {
++            row.push_back({ uint8_t(s), item });
++        }
++    }
++    return row;
++}
++
++int OpenIndex(const std::vector<RowEntry>& row, uint8_t currentSlot) {
++    int best = -1;
++    int bestDist = 0;
++    for (int i = 0; i < (int)row.size(); i++) {
++        int d = std::abs(int(row[i].slot) - int(currentSlot));
++        if (best < 0 || d < bestDist) { // row is in slot order, so a tie keeps the lower slot
++            best = i;
++            bestDist = d;
++        }
++    }
++    return best;
++}
++
++int StepIndex(int index, int delta, int size) {
++    return std::clamp(index + delta, 0, std::max(size - 1, 0));
++}
++
++HoldEvent HoldTracker::Update(bool held, int threshold) {
++    if (held) {
++        frames++;
++        if (!open && frames == threshold) {
++            open = true;
++            return HoldEvent::Open;
++        }
++        return HoldEvent::None;
++    }
++    HoldEvent e = open ? HoldEvent::Pick : (frames > 0 ? HoldEvent::Tap : HoldEvent::None);
++    frames = 0;
++    open = false;
++    return e;
++}
++
++int RepeatStepper::Update(int newDir) {
++    if (newDir != dir) {
++        dir = newDir;
++        frames = 0;
++        return newDir;
++    }
++    if (dir == 0) {
++        return 0;
++    }
++    frames++;
++    return (frames >= kRepeatDelayFrames && (frames - kRepeatDelayFrames) % kRepeatEveryFrames == 0) ? dir : 0;
++}
++
++uint32_t TranslateGameplayButtons(uint32_t b) {
++    uint32_t out = b & ~(kBtnB | kBtnDUp | kBtnDRight | kBtnCustomReadyItem | kBtnCustomItemRow | kBtnCustomSword |
++                         kBtnCustomPrevItem);
++    if (b & kBtnCustomSword) {
++        out |= kBtnB;
++    }
++    if (b & kBtnCustomReadyItem) {
++        out |= kBtnCLeft;
++    }
++    if (b & kBtnDRight) {
++        out |= kBtnCUp;
++    }
++    return out;
++}
++
++static Glyph Confirm(bool nintendo) {
++    return nintendo ? Glyph::East : Glyph::South;
++}
++
++Glyph OcarinaNoteGlyph(int buttonIndex, bool nintendo) {
++    switch (buttonIndex) {
++        case 0: return Glyph::LB;           // A: D4
++        case 1: return Glyph::RB;           // C-Down: F4
++        case 2: return Confirm(nintendo);   // C-Right: A4
++        case 3: return Glyph::West;         // C-Left: B4
++        case 4: return Glyph::North;        // C-Up: D5
++        default: return Glyph::None;
++    }
++}
++
++Glyph TextButtonGlyph(uint8_t c, bool nintendo, bool songText) {
++    if (songText) {
++        switch (c) {
++            case 0xB0: return OcarinaNoteGlyph(0, nintendo);
++            case 0xB7: return OcarinaNoteGlyph(1, nintendo);
++            case 0xB9: return OcarinaNoteGlyph(2, nintendo);
++            case 0xB8: return OcarinaNoteGlyph(3, nintendo);
++            case 0xB6: return OcarinaNoteGlyph(4, nintendo);
++            default: break;
++        }
++    }
++    switch (c) {
++        case 0xB0: return Confirm(nintendo);  // A
++        case 0xB1: return Glyph::West;        // B: the sword
++        case 0xB2:                            // C, and C-Down/Left/Right: items, now the ready item
++        case 0xB7:
++        case 0xB8:
++        case 0xB9: return Glyph::RT;
++        case 0xB4: return Glyph::LB;          // R: the shield
++        case 0xB5: return Glyph::LT;          // Z: target
++        case 0xB6: return Glyph::DRight;      // C-Up: Tatl
++        default: return Glyph::None;          // L, Z-target arrow, control pad, and anything not a button
++    }
++}
++
++bool IsSongText(const uint8_t* chars, size_t count) {
++    int notes = 0;
++    for (size_t i = 0; i < count; i++) {
++        uint8_t c = chars[i];
++        notes += (c == 0xB0 || (c >= 0xB6 && c <= 0xB9)) ? 1 : 0;
++    }
++    return notes >= 3;
++}
++
++bool PassCancel(const CancelContext& c) {
++    return c.holdingItem || c.aiming || c.firstPerson || c.onDekuFlower || c.formSpecialState || c.ocarinaOut;
++}
++
++} // namespace ModernControls
+diff --git a/mm/2s2h/Enhancements/Controls/ModernControlsLogic.h b/mm/2s2h/Enhancements/Controls/ModernControlsLogic.h
+new file mode 100644
+index 000000000..414dc2cb8
+--- /dev/null
++++ b/mm/2s2h/Enhancements/Controls/ModernControlsLogic.h
+@@ -0,0 +1,94 @@
++#pragma once
++// Modern Controls: game-free decisions, kept apart so tests/ModernControlsLogicTest.cpp can check them without the game.
++
++#include <cstddef>
++#include <cstdint>
++#include <functional>
++#include <vector>
++
++namespace ModernControls {
++
++// N64 bits (libultraship/libultra/controller.h) and the mod's custom bits (2s2h/BenPort.h); static_asserts in
++// ModernControls.cpp keep them equal.
++constexpr uint32_t kBtnCRight = 0x00001;
++constexpr uint32_t kBtnCLeft = 0x00002;
++constexpr uint32_t kBtnCDown = 0x00004;
++constexpr uint32_t kBtnCUp = 0x00008;
++constexpr uint32_t kBtnR = 0x00010;
++constexpr uint32_t kBtnDRight = 0x00100;
++constexpr uint32_t kBtnDLeft = 0x00200;
++constexpr uint32_t kBtnDDown = 0x00400;
++constexpr uint32_t kBtnDUp = 0x00800;
++constexpr uint32_t kBtnZ = 0x02000;
++constexpr uint32_t kBtnB = 0x04000;
++constexpr uint32_t kBtnA = 0x08000;
++constexpr uint32_t kBtnCustomReadyItem = 0x01000000;
++constexpr uint32_t kBtnCustomItemRow = 0x02000000;
++constexpr uint32_t kBtnCustomSword = 0x04000000;
++constexpr uint32_t kBtnCustomPrevItem = 0x08000000;
++
++constexpr uint8_t kItemNone = 0xFF;
++constexpr int kHoldThresholdFrames = 10;
++
++struct RowEntry {
++    uint8_t slot;
++    uint8_t item;
++};
++
++// The row: every slot whose item isn't ITEM_NONE and that `include` accepts, in slot order.
++std::vector<RowEntry> BuildRow(const uint8_t* slotItems, size_t count,
++                               const std::function<bool(uint8_t slot, uint8_t item)>& include);
++
++// Where the row opens: on currentSlot, else on the nearest slot (a tie goes to the lower one); -1 for an empty row.
++int OpenIndex(const std::vector<RowEntry>& row, uint8_t currentSlot);
++
++// One step along the row, clamped at its ends (no wrap).
++int StepIndex(int index, int delta, int size);
++
++enum class HoldEvent { None, Tap, Open, Pick };
++
++// A button that is tapped (released before `threshold` frames) or held (Open once at `threshold`, Pick on release).
++struct HoldTracker {
++    int frames = 0;
++    bool open = false;
++    HoldEvent Update(bool held, int threshold);
++};
++
++// Holding a direction steps once at once, then after kRepeatDelayFrames every kRepeatEveryFrames, as menus scroll.
++constexpr int kRepeatDelayFrames = 10;
++constexpr int kRepeatEveryFrames = 3;
++struct RepeatStepper {
++    int dir = 0;
++    int frames = 0;
++    int Update(int newDir); // newDir: -1, 0 or 1; returns the step to take now
++};
++
++// Gameplay input as the game should see it: sword -> B, ready item -> C-Left, D-pad Right -> C-Up. Cancel's B,
++// D-pad Up (the tracker's) and the row/previous bits are dropped. C bits pass: the modern pad mapping sends none, and
++// the keyboard's must keep working.
++uint32_t TranslateGameplayButtons(uint32_t buttons);
++
++// Button icons (tools/make_modern_controls_icons.py draws one set per controller family). Positions, not labels:
++// South is A on Xbox, Cross on PlayStation, B on Switch.
++enum class Glyph { None, South, East, West, North, LB, RB, LT, RT, DRight };
++
++// The icon for a text button symbol (0xB0 A ... 0xBB), or None to keep the game's own. In song text the A and
++// C-arrow symbols are ocarina notes; elsewhere they are the buttons the modern layout put those actions on.
++Glyph TextButtonGlyph(uint8_t messageChar, bool nintendo, bool songText);
++// The icon for an ocarina staff note, by the game's button index (A, C-Down, C-Right, C-Left, C-Up).
++Glyph OcarinaNoteGlyph(int buttonIndex, bool nintendo);
++// A message that writes three or more note symbols (A and the C-arrows) is a song.
++bool IsSongText(const uint8_t* chars, size_t count);
++
++// When cancel's N64 B may reach the game: only to back out of something.
++struct CancelContext {
++    bool holdingItem;
++    bool aiming;
++    bool firstPerson;
++    bool onDekuFlower;
++    bool formSpecialState;
++    bool ocarinaOut;
++};
++bool PassCancel(const CancelContext& c);
++
++} // namespace ModernControls
+diff --git a/mm/2s2h/Enhancements/Controls/ModernControlsMapping.cpp b/mm/2s2h/Enhancements/Controls/ModernControlsMapping.cpp
+new file mode 100644
+index 000000000..f0ee11b54
+--- /dev/null
++++ b/mm/2s2h/Enhancements/Controls/ModernControlsMapping.cpp
+@@ -0,0 +1,131 @@
++#include "ModernControls.h"
++
++#include <SDL2/SDL.h>
++#include <libultraship/bridge/consolevariablebridge.h>
++#include <libultraship/libultraship.h>
++#include <ship/controller/controldevice/controller/mapping/sdl/SDLAxisDirectionToButtonMapping.h>
++#include <ship/controller/controldevice/controller/mapping/sdl/SDLButtonToButtonMapping.h>
++#include <spdlog/spdlog.h>
++#include <sstream>
++#include <string>
++#include <vector>
++#include "2s2h/BenPort.h"
++
++// The modern layout is written over port 1's gamepad mappings only (keyboard and mouse ones are left alone). The
++// player's gamepad mapping ids are kept in CVars first; their details stay in the config because they are only
++// unlisted (ClearButtonMappingId), never erased, so Restore can load them back by id.
++
++
++static const CONTROLLERBUTTONS_T sManagedBits[] = {
++    BTN_A,
++    BTN_B,
++    BTN_L,
++    BTN_R,
++    BTN_Z,
++    BTN_START,
++    BTN_CUP,
++    BTN_CDOWN,
++    BTN_CLEFT,
++    BTN_CRIGHT,
++    BTN_DUP,
++    BTN_DDOWN,
++    BTN_DLEFT,
++    BTN_DRIGHT,
++    BTN_CUSTOM_OCARINA_NOTE_D4,
++    BTN_CUSTOM_OCARINA_NOTE_F4,
++    BTN_CUSTOM_OCARINA_NOTE_A4,
++    BTN_CUSTOM_OCARINA_NOTE_B4,
++    BTN_CUSTOM_OCARINA_NOTE_D5,
++    BTN_CUSTOM_OCARINA_PITCH_UP,
++    BTN_CUSTOM_OCARINA_PITCH_DOWN,
++    BTN_CUSTOM_READY_ITEM,
++    BTN_CUSTOM_ITEM_ROW,
++    BTN_CUSTOM_SWORD,
++    BTN_CUSTOM_PREV_ITEM,
++};
++
++static std::shared_ptr<Ship::Controller> Port1() {
++    return Ship::Context::GetRawInstance()->GetControlDeck()->GetControllerByPort(0);
++}
++
++static std::vector<std::string> GamepadMappingIds(const std::shared_ptr<Ship::ControllerButton>& button) {
++    std::vector<std::string> ids;
++    for (auto& [id, mapping] : button->GetAllButtonMappings()) {
++        if (mapping->GetPhysicalDeviceType() == Ship::PhysicalDeviceType::SDLGamepad) {
++            ids.push_back(id);
++        }
++    }
++    return ids;
++}
++
++static void UnlistGamepadMappings(const std::shared_ptr<Ship::ControllerButton>& button) {
++    for (auto& id : GamepadMappingIds(button)) {
++        button->ClearButtonMappingId(id);
++    }
++}
++
++void ModernControlsMapping_Apply() {
++    // SDL names face buttons by position (A = bottom), except on Nintendo pads while SDL's "use button labels" hint is
++    // on (SDL2's default), where A is the button labelled A (right).
++    bool nintendo = ModernControls_Family() == MODERN_FAMILY_SWITCH;
++    bool labels = nintendo && SDL_GetHintBoolean(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, SDL_TRUE);
++    int south = labels ? SDL_CONTROLLER_BUTTON_B : SDL_CONTROLLER_BUTTON_A;
++    int east = labels ? SDL_CONTROLLER_BUTTON_A : SDL_CONTROLLER_BUTTON_B;
++    int west = labels ? SDL_CONTROLLER_BUTTON_Y : SDL_CONTROLLER_BUTTON_X;
++    int north = labels ? SDL_CONTROLLER_BUTTON_X : SDL_CONTROLLER_BUTTON_Y;
++    int confirm = nintendo ? east : south;
++    SPDLOG_INFO("Modern Controls: writing the {} layout (button labels: {})", nintendo ? "Switch" : "Xbox/PlayStation",
++                labels);
++    int cancel = nintendo ? south : east;
++
++    struct ButtonRow {
++        CONTROLLERBUTTONS_T bit;
++        int sdlButton;
++    };
++    const ButtonRow buttons[] = {
++        { BTN_A, confirm },
++        { BTN_B, cancel },
++        { BTN_CUSTOM_SWORD, west },
++        { BTN_CUSTOM_PREV_ITEM, north },
++        { BTN_R, SDL_CONTROLLER_BUTTON_LEFTSHOULDER },
++        { BTN_CUSTOM_ITEM_ROW, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER },
++        { BTN_START, SDL_CONTROLLER_BUTTON_START },
++        { BTN_DUP, SDL_CONTROLLER_BUTTON_DPAD_UP },
++        { BTN_DDOWN, SDL_CONTROLLER_BUTTON_DPAD_DOWN },
++        { BTN_DLEFT, SDL_CONTROLLER_BUTTON_DPAD_LEFT },
++        { BTN_DRIGHT, SDL_CONTROLLER_BUTTON_DPAD_RIGHT },
++        // Ocarina notes, lowest to highest (the user's layout). A4 sits on the confirm button, as the remake's notes
++        // use A: the bottom face on Xbox/PlayStation, the right face on Switch, where the bottom face is cancel and
++        // N64 B would put the ocarina away.
++        { BTN_CUSTOM_OCARINA_NOTE_D4, SDL_CONTROLLER_BUTTON_LEFTSHOULDER },
++        { BTN_CUSTOM_OCARINA_NOTE_F4, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER },
++        { BTN_CUSTOM_OCARINA_NOTE_A4, confirm },
++        { BTN_CUSTOM_OCARINA_NOTE_B4, west },
++        { BTN_CUSTOM_OCARINA_NOTE_D5, north },
++    };
++    const ButtonRow triggers[] = {
++        { BTN_Z, SDL_CONTROLLER_AXIS_TRIGGERLEFT },
++        { BTN_CUSTOM_READY_ITEM, SDL_CONTROLLER_AXIS_TRIGGERRIGHT },
++        { BTN_CUSTOM_OCARINA_PITCH_DOWN, SDL_CONTROLLER_AXIS_TRIGGERLEFT },
++        { BTN_CUSTOM_OCARINA_PITCH_UP, SDL_CONTROLLER_AXIS_TRIGGERRIGHT },
++    };
++
++    auto port = Port1();
++    for (CONTROLLERBUTTONS_T bit : sManagedBits) { // the C buttons and N64 L end up unbound
++        UnlistGamepadMappings(port->GetButton(bit));
++    }
++    for (auto& row : buttons) {
++        auto mapping = std::make_shared<Ship::SDLButtonToButtonMapping>(0, row.bit, row.sdlButton);
++        mapping->SaveToConfig();
++        port->GetButton(row.bit)->AddButtonMapping(mapping);
++    }
++    for (auto& row : triggers) {
++        auto mapping = std::make_shared<Ship::SDLAxisDirectionToButtonMapping>(0, row.bit, row.sdlButton,
++                                                                               Ship::AxisDirection::POSITIVE);
++        mapping->SaveToConfig();
++        port->GetButton(row.bit)->AddButtonMapping(mapping);
++    }
++    for (CONTROLLERBUTTONS_T bit : sManagedBits) {
++        port->GetButton(bit)->SaveButtonMappingIdsToConfig();
++    }
++}
+diff --git a/mm/src/audio/code_8019AF00.c b/mm/src/audio/code_8019AF00.c
+index 7f30d1b83..91bcef42d 100644
+--- a/mm/src/audio/code_8019AF00.c
++++ b/mm/src/audio/code_8019AF00.c
+@@ -1,4 +1,5 @@
+ #include "global.h"
++#include "2s2h/Enhancements/Controls/ModernControls.h"
+ #include "z64voice.h"
+ 
+ #include "GameInteractor/GameInteractor.h"
+@@ -2623,6 +2624,12 @@ void AudioOcarina_PlayControllerInput(u8 isOcarinaSfxSuppressedWhenCancelled) {
+                                                      GameInteractor_Dpad(GI_DPAD_OCARINA, BTN_DPAD))) &
+                           (sOcarinaInputButtonPrev & (BTN_A | BTN_CRIGHT | BTN_CLEFT | BTN_CDOWN | BTN_CUP |
+                                                       GameInteractor_Dpad(GI_DPAD_OCARINA, BTN_DPAD)));
++        // #region 2S2H [Modern Controls] A note plays on the first read of its press, not after a second read
++        if (ModernControls_IsOn()) {
++            ocarinaBtnsHeld = sOcarinaInputButtonCur & (BTN_A | BTN_CRIGHT | BTN_CLEFT | BTN_CDOWN | BTN_CUP |
++                                                        GameInteractor_Dpad(GI_DPAD_OCARINA, BTN_DPAD));
++        }
++        // #endregion
+ 
+         if (!(sOcarinaInputButtonPress & ocarinaBtnsHeld) && (sOcarinaInputButtonCur != 0)) {
+             sOcarinaInputButtonPress = sOcarinaInputButtonCur;
+diff --git a/mm/src/code/padmgr.c b/mm/src/code/padmgr.c
+index 55b13a1bc..d37c98a32 100644
+--- a/mm/src/code/padmgr.c
++++ b/mm/src/code/padmgr.c
+@@ -533,8 +533,10 @@ void PadMgr_UpdateInputs(void) {
+ 
+         // Calculate pressed and relative inputs
+         diff = input->prev.button ^ input->cur.button;
+-        input->press.button |= (u16)(diff & input->cur.button);
+-        input->rel.button |= (u16)(diff & input->prev.button);
++        // #region 2S2H [Port] Keep the custom button bits above 16 (Modern Controls reads their presses)
++        input->press.button |= (diff & input->cur.button);
++        input->rel.button |= (diff & input->prev.button);
++        // #endregion
+ 
+         if (1) {}
+         PadMgr_AdjustInput(input);
+diff --git a/mm/src/code/z_message.c b/mm/src/code/z_message.c
+index c1450cdf3..a697b20a8 100644
+--- a/mm/src/code/z_message.c
++++ b/mm/src/code/z_message.c
+@@ -1,4 +1,5 @@
+ #include "prevent_bss_reordering.h"
++#include "2s2h/Enhancements/Controls/ModernControls.h"
+ #include "global.h"
+ #include "segment_symbols.h"
+ #include "z64horse.h"
+@@ -928,6 +929,30 @@ void Message_DrawTextChar(PlayState* play, TexturePtr texture, Gfx** gfxP) {
+     *gfxP = gfx++;
+ }
+ 
++// #region 2S2H [Modern Controls] A button icon in text: Message_DrawTextChar for a 16x16 IA8 texture
++void Message_DrawTextCharIA8(PlayState* play, TexturePtr texture, Gfx** gfxP) {
++    MessageContext* msgCtx = &play->msgCtx;
++    Gfx* gfx = *gfxP;
++    s16 x = msgCtx->textPosX;
++    s16 y = msgCtx->textPosY;
++
++    gDPPipeSync(gfx++);
++    gDPLoadTextureBlock(gfx++, texture, G_IM_FMT_IA, G_IM_SIZ_8b, 16, 16, 0, G_TX_NOMIRROR | G_TX_CLAMP,
++                        G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
++    if ((msgCtx->textBoxType != TEXTBOX_TYPE_5) && (msgCtx->textBoxType != TEXTBOX_TYPE_D) &&
++        !play->pauseCtx.bombersNotebookOpen) {
++        gDPSetPrimColor(gfx++, 0, 0, 0, 0, 0, msgCtx->textColorAlpha);
++        gSPTextureRectangle(gfx++, (x + 1) << 2, (y + 1) << 2, (x + sCharTexSize + 1) << 2, (y + sCharTexSize + 1) << 2,
++                            G_TX_RENDERTILE, 0, 0, sCharTexScale, sCharTexScale);
++        gDPPipeSync(gfx++);
++    }
++    gDPSetPrimColor(gfx++, 0, 0, msgCtx->textColorR, msgCtx->textColorG, msgCtx->textColorB, msgCtx->textColorAlpha);
++    gSPTextureRectangle(gfx++, x << 2, y << 2, (x + sCharTexSize) << 2, (y + sCharTexSize) << 2, G_TX_RENDERTILE, 0, 0,
++                        sCharTexScale, sCharTexScale);
++    *gfxP = gfx++;
++}
++// #endregion
++
+ s16 sTextboxWidth = 256;
+ s16 sTextboxHeight = 64;
+ s16 sTextboxTexWidth = 1024;
+@@ -4251,7 +4276,7 @@ void Message_DrawOcarinaButtons(PlayState* play, Gfx** gfxP) {
+                         gDPSetEnvColor(gfx++, 10, 10, 10, 0);
+ 
+                         gDPLoadTextureBlock(
+-                            gfx++, sOcarinaButtonTextures[gOcarinaSongButtons[sOcarinaButtonStepG].buttonIndex[i]],
++                            gfx++, /* 2S2H [Modern Controls] */ ModernControls_OcarinaNoteTexture(gOcarinaSongButtons[sOcarinaButtonStepG].buttonIndex[i], sOcarinaButtonTextures[gOcarinaSongButtons[sOcarinaButtonStepG].buttonIndex[i]]),
+                             G_IM_FMT_IA, G_IM_SIZ_8b, 16, 16, 0, G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMIRROR | G_TX_WRAP,
+                             G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+ 
+@@ -4290,7 +4315,7 @@ void Message_DrawOcarinaButtons(PlayState* play, Gfx** gfxP) {
+                         gDPSetEnvColor(gfx++, sOcarinaButtonCEnvR, sOcarinaButtonCEnvG, sOcarinaButtonCEnvB, 0);
+                     }
+ 
+-                    gDPLoadTextureBlock(gfx++, sOcarinaButtonTextures[sOcarinaButtonIndexBuf[i]], G_IM_FMT_IA,
++                    gDPLoadTextureBlock(gfx++, /* 2S2H [Modern Controls] */ ModernControls_OcarinaNoteTexture(sOcarinaButtonIndexBuf[i], sOcarinaButtonTextures[sOcarinaButtonIndexBuf[i]]), G_IM_FMT_IA,
+                                         G_IM_SIZ_8b, 16, 16, 0, G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMIRROR | G_TX_WRAP,
+                                         G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
+ 
+diff --git a/mm/src/code/z_message_nes.c b/mm/src/code/z_message_nes.c
+index ec8b8d0b7..4f8e2202f 100644
+--- a/mm/src/code/z_message_nes.c
++++ b/mm/src/code/z_message_nes.c
+@@ -1,4 +1,6 @@
+ #include "global.h"
++#include "2s2h/Enhancements/Controls/ModernControls.h"
++void Message_DrawTextCharIA8(PlayState* play, TexturePtr texture, Gfx** gfxP);
+ #include "message_data_fmt_nes.h"
+ #include "message_data_static.h"
+ #include "assets/interface/message_texture_static/message_texture_static.h"
+@@ -442,6 +444,10 @@ void Message_DrawTextNES(PlayState* play, Gfx** gfxP, u16 textDrawPos) {
+     s16 prevR;
+     s16 prevG;
+     s16 prevB;
++    // 2S2H [Modern Controls] Button symbols show the connected controller's buttons; a song's notes, its note buttons
++    s32 modernSongText = ModernControls_IsOn()
++                             ? ModernControls_IsSongText(msgCtx->decodedBuffer.schar, msgCtx->decodedTextLen)
++                             : false;
+ 
+     msgCtx->textPosX = msgCtx->unk11F1A[0] + msgCtx->unk11FF8;
+     msgCtx->textPosY = msgCtx->unk11FFA;
+@@ -917,7 +923,24 @@ void Message_DrawTextNES(PlayState* play, Gfx** gfxP, u16 textDrawPos) {
+                     Audio_PlaySfx(NA_SE_NONE);
+                 }
+ 
+-                if (((u8)character >= MESSAGE_BTN_A) && ((u8)character <= MESSAGE_CONTROL_PAD)) {
++                // #region 2S2H [Modern Controls]
++                s32 modernGlyph = ModernControls_IsOn() ? ModernControls_TextButtonGlyph((u8)character, modernSongText) : 0;
++                if (modernGlyph != 0) {
++                    u8 glyphR, glyphG, glyphB;
++                    prevR = msgCtx->textColorR;
++                    prevG = msgCtx->textColorG;
++                    prevB = msgCtx->textColorB;
++                    ModernControls_GlyphColor(modernGlyph, &glyphR, &glyphG, &glyphB);
++                    msgCtx->textColorR = glyphR;
++                    msgCtx->textColorG = glyphG;
++                    msgCtx->textColorB = glyphB;
++                    Message_DrawTextCharIA8(play, (TexturePtr)ModernControls_GlyphTexture(modernGlyph), &gfx);
++                    msgCtx->textColorR = prevR;
++                    msgCtx->textColorG = prevG;
++                    msgCtx->textColorB = prevB;
++                } else
++                    // #endregion
++                    if (((u8)character >= MESSAGE_BTN_A) && ((u8)character <= MESSAGE_CONTROL_PAD)) {
+                     prevR = msgCtx->textColorR;
+                     prevG = msgCtx->textColorG;
+                     prevB = msgCtx->textColorB;
+diff --git a/mm/src/code/z_parameter.c b/mm/src/code/z_parameter.c
+index 94b238475..cd024892d 100644
+--- a/mm/src/code/z_parameter.c
++++ b/mm/src/code/z_parameter.c
+@@ -23,6 +23,7 @@
+ #include "2s2h/BenGui/CosmeticEditor.h"
+ #include "2s2h_assets.h"
+ #include "2s2h/GameInteractor/GameInteractor.h"
++#include "2s2h/Enhancements/Controls/ModernControls.h"
+ #include <libultraship/bridge/gfxbridge.h>
+ #include <libultraship/bridge/consolevariablebridge.h>
+ 
+@@ -5995,8 +5996,35 @@ void Interface_DrawItemButtons(PlayState* play) {
+         }
+     }
+ 
+-    if (interfaceCtx->tatlCalling && !IS_PAUSED(&play->pauseCtx) && (play->csCtx.state == CS_STATE_IDLE) &&
+-        (sPictoState == PICTO_BOX_STATE_OFF)) {
++    // #region 2S2H [Modern Controls] Tatl's label sits on D-pad Right: always there, faint; when she calls, it blinks
++    // at full strength, as the C-Up label did
++    if (ModernControls_IsOn() && !IS_PAUSED(&play->pauseCtx) && (play->csCtx.state == CS_STATE_IDLE) &&
++        (sPictoState == PICTO_BOX_STATE_OFF) && (msgCtx->msgMode == MSGMODE_NONE) &&
++        (gSaveContext.hudVisibility != HUD_VISIBILITY_NONE) && (gSaveContext.hudVisibility != HUD_VISIBILITY_NONE_ALT)) {
++        s16 dRightAlpha = interfaceCtx->shipInterface.dpad.dRightAlpha;
++        if (!interfaceCtx->tatlCalling || (sCUpInvisible == 0)) {
++            gDPPipeSync(OVERLAY_DISP++);
++            gDPSetPrimColor(OVERLAY_DISP++, 0, 0, 255, 255, 255,
++                            interfaceCtx->tatlCalling ? dRightAlpha : (dRightAlpha * 110) / 255);
++            gDPSetEnvColor(OVERLAY_DISP++, 0, 0, 0, 0);
++            gDPSetCombineLERP(OVERLAY_DISP++, PRIMITIVE, ENVIRONMENT, TEXEL0, ENVIRONMENT, TEXEL0, 0, PRIMITIVE, 0,
++                              PRIMITIVE, ENVIRONMENT, TEXEL0, ENVIRONMENT, TEXEL0, 0, PRIMITIVE, 0);
++            gDPLoadTextureBlock_4b(OVERLAY_DISP++, sCUpLabelTextures[gSaveContext.options.language], G_IM_FMT_IA, 32,
++                                   12, 0, G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK,
++                                   G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
++            // Centred on the D-pad Right icon (sDpadItemIconLeft/Top for D_RIGHT, 16x16)
++            gSPTextureRectangle(OVERLAY_DISP++, (295 + 8 - 16) << 2, (63 + 8 - 6) << 2, (295 + 8 + 16) << 2,
++                                (63 + 8 + 6) << 2, G_TX_RENDERTILE, 0, 0, 1 << 10, 1 << 10);
++        }
++        if (interfaceCtx->tatlCalling && (--sCUpTimer == 0)) {
++            sCUpInvisible ^= 1;
++            sCUpTimer = 10;
++        }
++    }
++    // #endregion
++
++    if (!ModernControls_IsOn() && interfaceCtx->tatlCalling && !IS_PAUSED(&play->pauseCtx) &&
++        (play->csCtx.state == CS_STATE_IDLE) && (sPictoState == PICTO_BOX_STATE_OFF)) {
+         if (sCUpInvisible == 0) {
+             // C-Up Button Texture, Color & Label (Tatl Text)
+             gDPPipeSync(OVERLAY_DISP++);
+@@ -6502,6 +6530,46 @@ void Interface_DrawBButtonIcons(PlayState* play) {
+ /**
+  * Draws the icons and ammo for each of the C buttons
+  */
++// #region 2S2H [Modern Controls] The ready item (C-Left) at the far right of the buttons, where C-Right was, inside the
++// pause menu's equipped-item square, with its ammo
++void ModernControls_DrawReadyItem(PlayState* play) {
++    InterfaceContext* interfaceCtx = &play->interfaceCtx;
++    s16 alpha = interfaceCtx->cLeftAlpha;
++    s16 size = 30;
++    s16 left = sBCButtonXPositions[EQUIP_SLOT_C_RIGHT] + (27 - size) / 2 /* a C button is 27 wide */;
++    s16 top = sBCButtonYPositions[EQUIP_SLOT_C_RIGHT] + (27 - size) / 2 /* a C button is 27 wide */;
++    u8 cRightItem = BUTTON_ITEM_EQUIP(0, EQUIP_SLOT_C_RIGHT);
++    TexturePtr cRightIcon = interfaceCtx->iconItemSegment[EQUIP_SLOT_C_RIGHT];
++
++    if (BUTTON_ITEM_EQUIP(0, EQUIP_SLOT_C_LEFT) >= ITEM_F0) {
++        return;
++    }
++    OPEN_DISPS(play->state.gfxCtx);
++    gDPPipeSync(OVERLAY_DISP++);
++    gDPSetCombineMode(OVERLAY_DISP++, G_CC_MODULATEIA_PRIM, G_CC_MODULATEIA_PRIM);
++    gDPSetPrimColor(OVERLAY_DISP++, 0, 0, 255, 255, 255, alpha);
++    gDPLoadTextureBlock(OVERLAY_DISP++, gEquippedItemOutlineTex, G_IM_FMT_IA, G_IM_SIZ_8b, 32, 32, 0,
++                        G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD,
++                        G_TX_NOLOD);
++    gSPTextureRectangle(OVERLAY_DISP++, left << 2, top << 2, (left + size) << 2, (top + size) << 2, G_TX_RENDERTILE, 0,
++                        0, (32 << 10) / size, (32 << 10) / size);
++
++    // The icon and the ammo, drawn as C-Right's (its place) with C-Left's item, then C-Right given back
++    BUTTON_ITEM_EQUIP(0, EQUIP_SLOT_C_RIGHT) = BUTTON_ITEM_EQUIP(0, EQUIP_SLOT_C_LEFT);
++    gDPPipeSync(OVERLAY_DISP++);
++    gDPSetPrimColor(OVERLAY_DISP++, 0, 0, 255, 255, 255, alpha);
++    gDPSetCombineMode(OVERLAY_DISP++, G_CC_MODULATEIA_PRIM, G_CC_MODULATEIA_PRIM);
++    Interface_DrawItemIconTexture(play, interfaceCtx->iconItemSegment[EQUIP_SLOT_C_LEFT], EQUIP_SLOT_C_RIGHT);
++    gDPPipeSync(OVERLAY_DISP++);
++    gDPSetCombineLERP(OVERLAY_DISP++, PRIMITIVE, ENVIRONMENT, TEXEL0, ENVIRONMENT, TEXEL0, 0, PRIMITIVE, 0, PRIMITIVE,
++                      ENVIRONMENT, TEXEL0, ENVIRONMENT, TEXEL0, 0, PRIMITIVE, 0);
++    Interface_DrawAmmoCount(play, EQUIP_SLOT_C_RIGHT, alpha);
++    BUTTON_ITEM_EQUIP(0, EQUIP_SLOT_C_RIGHT) = cRightItem;
++    interfaceCtx->iconItemSegment[EQUIP_SLOT_C_RIGHT] = cRightIcon;
++    CLOSE_DISPS(play->state.gfxCtx);
++}
++// #endregion
++
+ void Interface_DrawCButtonIcons(PlayState* play) {
+     InterfaceContext* interfaceCtx = &play->interfaceCtx;
+ 
+@@ -9349,6 +9417,21 @@ void Interface_Draw(PlayState* play) {
+ 
+         Gfx_SetupDL39_Overlay(play->state.gfxCtx);
+ 
++        // #region 2S2H [Modern Controls] Only C-Left (the ready item) is shown
++        s16 modernSavedCLeftAlpha = interfaceCtx->cLeftAlpha;
++        s16 modernSavedCDownAlpha = interfaceCtx->cDownAlpha;
++        s16 modernSavedCRightAlpha = interfaceCtx->cRightAlpha;
++        s16 modernSavedStartAlpha = interfaceCtx->startAlpha;
++        if (ModernControls_IsOn()) {
++            // C-Left (the ready item) is drawn by ModernControls_DrawReadyItem below, in a square of its own; Start's
++            // "Return" in the pause menu doubles cancel's
++            interfaceCtx->cLeftAlpha = 0;
++            interfaceCtx->cDownAlpha = 0;
++            interfaceCtx->cRightAlpha = 0;
++            interfaceCtx->startAlpha = 0;
++        }
++        // #endregion
++
+         Interface_DrawItemButtons(play);
+ 
+         if (player->transformation == GET_PLAYER_FORM) {
+@@ -9356,12 +9439,29 @@ void Interface_Draw(PlayState* play) {
+         }
+         Interface_DrawCButtonIcons(play);
+ 
++        // #region 2S2H [Modern Controls]
++        interfaceCtx->cLeftAlpha = modernSavedCLeftAlpha;
++        interfaceCtx->cDownAlpha = modernSavedCDownAlpha;
++        interfaceCtx->cRightAlpha = modernSavedCRightAlpha;
++        interfaceCtx->startAlpha = modernSavedStartAlpha;
++        if (ModernControls_IsOn()) {
++            ModernControls_DrawReadyItem(play);
++        }
++        // #endregion
++
+         // #region 2S2H [Dpad]
+         if (CVarGetInteger("gEnhancements.Dpad.DpadEquips", 0)) {
+             Interface_DrawDButtonIcons(play);
+         }
+         // #endregion
+ 
++        // #region 2S2H [Modern Controls] The open item or mask row, before the A button: that draw clips everything
++        // after it to the A button's own box
++        if (ModernControls_IsOn()) {
++            ModernControlsHud_Draw(play);
++        }
++        // #endregion
++
+         Interface_DrawAButton(play);
+ 
+         Interface_DrawPauseMenuEquippingIcons(play);
+diff --git a/mm/src/overlays/kaleido_scope/ovl_kaleido_scope/z_kaleido_collect.c b/mm/src/overlays/kaleido_scope/ovl_kaleido_scope/z_kaleido_collect.c
+index 52eea284e..9d29cdcf8 100644
+--- a/mm/src/overlays/kaleido_scope/ovl_kaleido_scope/z_kaleido_collect.c
++++ b/mm/src/overlays/kaleido_scope/ovl_kaleido_scope/z_kaleido_collect.c
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "z_kaleido_scope.h"
++#include "2s2h/Enhancements/Controls/ModernControls.h"
+ #include "interface/parameter_static/parameter_static.h"
+ #include "archives/icon_item_static/icon_item_static_yar.h"
+ 
+@@ -393,7 +394,7 @@ void KaleidoScope_DrawQuestStatus(PlayState* play) {
+                     gSPVertex(POLY_OPA_DISP++, &pauseCtx->questVtx[j], 4, 0);
+ 
+                     POLY_OPA_DISP = Gfx_DrawTexQuadIA8(
+-                        POLY_OPA_DISP, sOcarinaButtonTextures[sQuestSongPlayedOcarinaButtons[i]], 16, 16, 0);
++                        POLY_OPA_DISP, (TexturePtr)ModernControls_OcarinaNoteTexture(sQuestSongPlayedOcarinaButtons[i], sOcarinaButtonTextures[sQuestSongPlayedOcarinaButtons[i]]), 16, 16, 0);
+                 }
+             }
+         } else if (IS_PAUSE_MAIN_STATE_SONG_PROMPT(pauseCtx) ||
+@@ -428,7 +429,7 @@ void KaleidoScope_DrawQuestStatus(PlayState* play) {
+                 gSPVertex(POLY_OPA_DISP++, &pauseCtx->questVtx[j], 4, 0);
+ 
+                 POLY_OPA_DISP = Gfx_DrawTexQuadIA8(
+-                    POLY_OPA_DISP, sOcarinaButtonTextures[gOcarinaSongButtons[sp1C8].buttonIndex[k]], 16, 16, 0);
++                    POLY_OPA_DISP, (TexturePtr)ModernControls_OcarinaNoteTexture(gOcarinaSongButtons[sp1C8].buttonIndex[k], sOcarinaButtonTextures[gOcarinaSongButtons[sp1C8].buttonIndex[k]]), 16, 16, 0);
+             }
+ 
+             if (pauseCtx->mainState != PAUSE_MAIN_STATE_IDLE_CURSOR_ON_SONG) {
+@@ -478,7 +479,7 @@ void KaleidoScope_DrawQuestStatus(PlayState* play) {
+                     gSPVertex(POLY_OPA_DISP++, &pauseCtx->questVtx[j], 4, 0);
+ 
+                     POLY_OPA_DISP = Gfx_DrawTexQuadIA8(
+-                        POLY_OPA_DISP, sOcarinaButtonTextures[sQuestSongPlayedOcarinaButtons[k]], 16, 16, 0);
++                        POLY_OPA_DISP, (TexturePtr)ModernControls_OcarinaNoteTexture(sQuestSongPlayedOcarinaButtons[k], sOcarinaButtonTextures[sQuestSongPlayedOcarinaButtons[k]]), 16, 16, 0);
+                 }
+ 
+                 if (pauseCtx->mainState == PAUSE_MAIN_STATE_SONG_PROMPT_INIT) {
+diff --git a/mm/src/overlays/kaleido_scope/ovl_kaleido_scope/z_kaleido_scope_NES.c b/mm/src/overlays/kaleido_scope/ovl_kaleido_scope/z_kaleido_scope_NES.c
+index dcb6258d5..0e4ae48b5 100644
+--- a/mm/src/overlays/kaleido_scope/ovl_kaleido_scope/z_kaleido_scope_NES.c
++++ b/mm/src/overlays/kaleido_scope/ovl_kaleido_scope/z_kaleido_scope_NES.c
+@@ -15,6 +15,7 @@
+ #include "interface/icon_item_jpn_static/icon_item_jpn_static.h"
+ #include "interface/icon_item_vtx_static/icon_item_vtx_static.h"
+ #include "BenPort.h"
++#include "2s2h/Enhancements/Controls/ModernControls.h"
+ #include <libultraship/bridge/gfxdebuggerbridge.h>
+ #include "archives/item_name_static/item_name_static.h"
+ #include "archives/map_name_static/map_name_static.h"
+@@ -1083,6 +1084,46 @@ TexturePtr D_8082B9A8[] = {
+     gPauseToMasksENGTex,
+     gPauseToSelectItemENGTex,
+ };
++// #region 2S2H [Modern Controls] The pause menu's button icons show the connected controller's buttons: each icon is
++// drawn as a square centred in the quad the game's own icon used (vertex slots 28-31, which the panel leaves free)
++static void ModernControls_DrawPauseIcon(PlayState* play, Vtx* quad, s32 glyph, s32 highlighted) {
++    Vtx* v = GRAPH_ALLOC(play->state.gfxCtx, sizeof(Vtx) * 4);
++    s16 width = quad[1].v.ob[0] - quad[0].v.ob[0];
++    s16 height = quad[0].v.ob[1] - quad[2].v.ob[1];
++    s16 side = MIN(width, height);
++    s16 left = quad[0].v.ob[0] + (width - side) / 2;
++    s16 top = quad[0].v.ob[1] - (height - side) / 2;
++    u8 r, g, b;
++    s32 i;
++
++    for (i = 0; i < 4; i++) {
++        v[i] = quad[i];
++        v[i].v.ob[0] = left + ((i & 1) ? side : 0);
++        v[i].v.ob[1] = top - ((i & 2) ? side : 0);
++        v[i].v.tc[0] = (i & 1) ? (16 << 5) : 0;
++        v[i].v.tc[1] = (i & 2) ? (16 << 5) : 0;
++    }
++    ModernControls_GlyphColor(glyph, &r, &g, &b);
++    if (highlighted) { // the page arrows' own highlight while the cursor is on them
++        r = 150;
++        g = 140;
++        b = 90;
++    }
++
++    OPEN_DISPS(play->state.gfxCtx);
++    gDPPipeSync(POLY_OPA_DISP++);
++    gDPSetCombineMode(POLY_OPA_DISP++, G_CC_MODULATEIA_PRIM, G_CC_MODULATEIA_PRIM);
++    gDPSetPrimColor(POLY_OPA_DISP++, 0, 0, r, g, b, play->pauseCtx.alpha);
++    gDPLoadTextureBlock(POLY_OPA_DISP++, ModernControls_GlyphTexture(glyph), G_IM_FMT_IA, G_IM_SIZ_8b, 16, 16, 0,
++                        G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD,
++                        G_TX_NOLOD);
++    gSPVertex(POLY_OPA_DISP++, v, 4, 28);
++    gSP1Quadrangle(POLY_OPA_DISP++, 28, 30, 31, 29, 0);
++    gDPPipeSync(POLY_OPA_DISP++);
++    CLOSE_DISPS(play->state.gfxCtx);
++}
++// #endregion
++
+ void KaleidoScope_DrawInfoPanel(PlayState* play) {
+     static s16 sPauseZRCursorColorTargets[][4] = {
+         { 180, 210, 255, 220 },
+@@ -1251,14 +1292,24 @@ void KaleidoScope_DrawInfoPanel(PlayState* play) {
+         gDPSetPrimColor(POLY_OPA_DISP++, 0, 0, 150, 140, 90, sPauseZRCursorAlpha);
+     }
+ 
+-    gSPDisplayList(POLY_OPA_DISP++, gZButtonIconDL);
++    if (ModernControls_IsOn()) { // 2S2H [Modern Controls] page left: N64 Z, now ZL
++        ModernControls_DrawPauseIcon(play, &pauseCtx->infoPanelVtx[8], ModernControls_TextButtonGlyph(0xB5, 0),
++                                     pauseCtx->cursorSpecialPos == PAUSE_CURSOR_PAGE_LEFT);
++    } else {
++        gSPDisplayList(POLY_OPA_DISP++, gZButtonIconDL);
++    }
+ 
+     if ((pauseCtx->cursorSpecialPos == PAUSE_CURSOR_PAGE_RIGHT) &&
+         (!pauseCtx->mainState || (pauseCtx->mainState == PAUSE_MAIN_STATE_UNK))) {
+         gDPSetPrimColor(POLY_OPA_DISP++, 0, 0, 150, 140, 90, sPauseZRCursorAlpha);
+     }
+ 
+-    gSPDisplayList(POLY_OPA_DISP++, gRButtonIconDL);
++    if (ModernControls_IsOn()) { // 2S2H [Modern Controls] page right: N64 R, now L
++        ModernControls_DrawPauseIcon(play, &pauseCtx->infoPanelVtx[12], ModernControls_TextButtonGlyph(0xB4, 0),
++                                     pauseCtx->cursorSpecialPos == PAUSE_CURSOR_PAGE_RIGHT);
++    } else {
++        gSPDisplayList(POLY_OPA_DISP++, gRButtonIconDL);
++    }
+ 
+     if (pauseCtx->cursorSpecialPos != 0) {
+         j = (pauseCtx->cursorSpecialPos * 4) - 32;
+@@ -1340,7 +1391,12 @@ void KaleidoScope_DrawInfoPanel(PlayState* play) {
+             // #region 2S2H - fixed vtx size for correct texture size
+             pauseCtx->infoPanelVtx[21].v.tc[0] = pauseCtx->infoPanelVtx[23].v.tc[0] = 64 * (1 << 5);
+ 
+-            gSPDisplayList(POLY_OPA_DISP++, gAButtonIconDL);
++            if (ModernControls_IsOn()) { // 2S2H [Modern Controls] confirm
++                ModernControls_DrawPauseIcon(play, &pauseCtx->infoPanelVtx[16], ModernControls_TextButtonGlyph(0xB0, 0),
++                                             false);
++            } else {
++                gSPDisplayList(POLY_OPA_DISP++, gAButtonIconDL);
++            }
+             gDPPipeSync(POLY_OPA_DISP++);
+             gDPSetPrimColor(POLY_OPA_DISP++, 0, 0, 255, 255, 255, 255);
+ 
+@@ -1386,7 +1442,12 @@ void KaleidoScope_DrawInfoPanel(PlayState* play) {
+ 
+             pauseCtx->infoPanelVtx[21].v.tc[0] = pauseCtx->infoPanelVtx[23].v.tc[0] = 64 * (1 << 5);
+ 
+-            gSPDisplayList(POLY_OPA_DISP++, gCButtonIconsDL);
++            if (ModernControls_IsOn()) { // 2S2H [Modern Controls] equip: ZR
++                ModernControls_DrawPauseIcon(play, &pauseCtx->infoPanelVtx[16], ModernControls_TextButtonGlyph(0xB2, 0),
++                                             false);
++            } else {
++                gSPDisplayList(POLY_OPA_DISP++, gCButtonIconsDL);
++            }
+ 
+             gDPPipeSync(POLY_OPA_DISP++);
+             gDPSetPrimColor(POLY_OPA_DISP++, 0, 0, 255, 255, 255, 255);
+@@ -1413,7 +1474,12 @@ void KaleidoScope_DrawInfoPanel(PlayState* play) {
+ 
+                 pauseCtx->infoPanelVtx[21].v.tc[0] = pauseCtx->infoPanelVtx[23].v.tc[0] = 96 * (1 << 5);
+ 
++                if (ModernControls_IsOn()) { // 2S2H [Modern Controls] confirm
++                ModernControls_DrawPauseIcon(play, &pauseCtx->infoPanelVtx[16], ModernControls_TextButtonGlyph(0xB0, 0),
++                                             false);
++            } else {
+                 gSPDisplayList(POLY_OPA_DISP++, gAButtonIconDL);
++            }
+ 
+                 gDPPipeSync(POLY_OPA_DISP++);
+                 gDPSetPrimColor(POLY_OPA_DISP++, 0, 0, 255, 255, 255, 255);
+@@ -1438,7 +1504,12 @@ void KaleidoScope_DrawInfoPanel(PlayState* play) {
+ 
+             pauseCtx->infoPanelVtx[21].v.tc[0] = pauseCtx->infoPanelVtx[23].v.tc[0] = 96 * (1 << 5);
+ 
+-            gSPDisplayList(POLY_OPA_DISP++, gAButtonIconDL);
++            if (ModernControls_IsOn()) { // 2S2H [Modern Controls] confirm
++                ModernControls_DrawPauseIcon(play, &pauseCtx->infoPanelVtx[16], ModernControls_TextButtonGlyph(0xB0, 0),
++                                             false);
++            } else {
++                gSPDisplayList(POLY_OPA_DISP++, gAButtonIconDL);
++            }
+ 
+             gDPPipeSync(POLY_OPA_DISP++);
+             gDPSetPrimColor(POLY_OPA_DISP++, 0, 0, 255, 255, 255, 255);

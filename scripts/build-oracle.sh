@@ -7,7 +7,11 @@ BUILD="$ROOT/oracle/build-cmake"
 
 [[ -d "$VENDOR/.git" ]] || { echo "FATAL: vendor/2ship2harkinian missing — run scripts/bootstrap.sh" >&2; exit 1; }
 
-if [[ -n "$(git -C "$VENDOR" status --porcelain 2>/dev/null)" ]]; then
+# Modern Controls: the button icons are packed into 2ship.o2r here, so they are the one addition the oracle allows.
+ICONS="mm/assets/custom/textures/modern_controls"
+mkdir -p "$VENDOR/$ICONS"
+cp "$ROOT/overlay/files/$ICONS/"*.png "$VENDOR/$ICONS/"
+if [[ -n "$(git -C "$VENDOR" status --porcelain -- . ":(exclude)$ICONS" 2>/dev/null)" ]]; then
     echo "FATAL: vendor tree is dirty — the oracle must build from PRISTINE upstream." >&2
     echo "       The overlay is applied. Reset it first:" >&2
     echo "         git -C '$VENDOR' submodule foreach --recursive 'git reset --hard -q && git clean -fdq'" >&2
