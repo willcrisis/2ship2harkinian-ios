@@ -27,7 +27,7 @@ cmake --no-warn-unused-cli -S "$ROOT/vendor/2ship2harkinian" -B "$BUILD" -GXcode
     "-DSOH_O2R_PATH=$SHIP_O2R" \
     "-DSOH_IOS_SHELL_DIR=$ROOT/app/ios" \
     "-DSOH_REMOTE_CONSOLE=$CONSOLE" \
-    -DSOH_IOS_BUNDLE_IDENTIFIER=com.rebelancap.2ship \
+    "-DSOH_IOS_BUNDLE_IDENTIFIER=${SOH_IOS_BUNDLE_ID:-com.willcrisis.2ship.moderncontrols}" \
     "-DSOH_IOS_DEVELOPMENT_TEAM=$TEAM" \
     "-DPNG_LIBRARY=$PREFIX/lib/libpng16.a" \
     "-DPNG_PNG_INCLUDE_DIR=$PREFIX/include"

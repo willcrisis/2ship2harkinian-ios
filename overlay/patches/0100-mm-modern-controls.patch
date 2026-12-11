@@ -28,7 +28,7 @@ index 73779aab6..340d94c49 100644
          DrawStickSection(portIndex, Ship::LEFT);
      }
 diff --git a/mm/2s2h/BenGui/BenMenu.cpp b/mm/2s2h/BenGui/BenMenu.cpp
-index 784ed67f1..e9af57be2 100644
+index 784ed67f1..1e109c02b 100644
 --- a/mm/2s2h/BenGui/BenMenu.cpp
 +++ b/mm/2s2h/BenGui/BenMenu.cpp
 @@ -6,6 +6,7 @@
@@ -39,10 +39,26 @@ index 784ed67f1..e9af57be2 100644
  #include "2s2h/Enhancements/GfxPatcher/AuthenticGfxPatches.h"
  #include "2s2h/PresetManager/PresetManager.h"
  #include "HudEditor.h"
-@@ -1248,6 +1249,12 @@ void BenMenu::AddEnhancements() {
+@@ -144,6 +145,8 @@ static const std::vector<const char*> speedModifierModeOptions = {
+     "Toggle Buttons",
+ };
+ 
++static const std::vector<const char*> modernControllerTypes = { "Auto", "Xbox", "PlayStation", "Switch" };
++
+ static const std::vector<const char*> notificationPosition = {
+     "Top Left", "Top Right", "Bottom Left", "Bottom Right", "Hidden",
+ };
+@@ -1248,6 +1251,19 @@ void BenMenu::AddEnhancements() {
      AddWidget(path, "Manual Jump", WIDGET_CVAR_CHECKBOX)
          .CVar("gEnhancements.Player.ManualJump")
          .Options(CheckboxOptions().Tooltip("Z + A to Jump and B while midair to Jump Attack."));
++    AddWidget(path, "Controller Type", WIDGET_CVAR_COMBOBOX)
++        .CVar("gModernControls.ControllerType")
++        .Options(ComboboxOptions()
++                     .Tooltip("Which buttons your controller has, for its button icons and where confirm and cancel "
++                              "go. Auto asks the controller; choose its kind if it reports itself as another (some "
++                              "third-party pads do).")
++                     .ComboVec(&modernControllerTypes));
 +    AddWidget(path, "Reset Controller to Modern Controls", WIDGET_BUTTON)
 +        .Callback([](WidgetInfo& info) { ModernControlsMapping_Apply(); })
 +        .Options(ButtonOptions().Tooltip("Rewrites the controller's buttons to the Modern Controls layout for the "
@@ -86,10 +102,10 @@ index b6acbabca..f53b2495e 100644
  
 diff --git a/mm/2s2h/Enhancements/Controls/ModernControls.cpp b/mm/2s2h/Enhancements/Controls/ModernControls.cpp
 new file mode 100644
-index 000000000..0a4b2a265
+index 000000000..45c8df2b8
 --- /dev/null
 +++ b/mm/2s2h/Enhancements/Controls/ModernControls.cpp
-@@ -0,0 +1,396 @@
+@@ -0,0 +1,438 @@
 +#include "ModernControls.h"
 +
 +#include <libultraship/bridge/consolevariablebridge.h>
@@ -98,6 +114,7 @@ index 000000000..0a4b2a265
 +#include "2s2h/BenPort.h"
 +#include "2s2h/GameInteractor/GameInteractor.h"
 +#include "2s2h/ShipInit.hpp"
++#include "2s2h/BenGui/HudEditor.h"
 +
 +extern "C" {
 +#include "z64.h"
@@ -142,6 +159,46 @@ index 000000000..0a4b2a265
 +    if (changed) {
 +        Ship::Context::GetRawInstance()->GetWindow()->GetGui()->SaveConsoleVariablesNextFrame();
 +    }
++}
++
++// The HUD, once: 2Ship's Widescreen preset (the HUD on the screen's edges), with the D-pad and its items on the left.
++#define CVAR_HUD_SET "gModernControls.HudSet"
++static void ApplyHudDefaultsOnce() {
++    if (CVarGetInteger(CVAR_HUD_SET, 0)) {
++        return;
++    }
++    static const struct {
++        HudEditorElementID id;
++        HudEditorElementMode mode;
++    } sWidescreen[] = {
++        { HUD_EDITOR_ELEMENT_B, HUD_EDITOR_ELEMENT_MODE_MOVABLE_RIGHT },
++        { HUD_EDITOR_ELEMENT_C_LEFT, HUD_EDITOR_ELEMENT_MODE_MOVABLE_RIGHT },
++        { HUD_EDITOR_ELEMENT_C_DOWN, HUD_EDITOR_ELEMENT_MODE_MOVABLE_RIGHT },
++        { HUD_EDITOR_ELEMENT_C_RIGHT, HUD_EDITOR_ELEMENT_MODE_MOVABLE_RIGHT },
++        { HUD_EDITOR_ELEMENT_A, HUD_EDITOR_ELEMENT_MODE_MOVABLE_RIGHT },
++        { HUD_EDITOR_ELEMENT_C_UP, HUD_EDITOR_ELEMENT_MODE_MOVABLE_RIGHT },
++        { HUD_EDITOR_ELEMENT_D_PAD, HUD_EDITOR_ELEMENT_MODE_MOVABLE_LEFT },
++        { HUD_EDITOR_ELEMENT_MINIMAP, HUD_EDITOR_ELEMENT_MODE_MOVABLE_RIGHT },
++        { HUD_EDITOR_ELEMENT_START, HUD_EDITOR_ELEMENT_MODE_MOVABLE_RIGHT },
++        { HUD_EDITOR_ELEMENT_CARROT, HUD_EDITOR_ELEMENT_MODE_MOVABLE_43 },
++        { HUD_EDITOR_ELEMENT_CLOCK, HUD_EDITOR_ELEMENT_MODE_MOVABLE_43 },
++        { HUD_EDITOR_ELEMENT_HEARTS, HUD_EDITOR_ELEMENT_MODE_MOVABLE_LEFT },
++        { HUD_EDITOR_ELEMENT_MAGIC_METER, HUD_EDITOR_ELEMENT_MODE_MOVABLE_LEFT },
++        { HUD_EDITOR_ELEMENT_TIMERS, HUD_EDITOR_ELEMENT_MODE_MOVABLE_LEFT },
++        { HUD_EDITOR_ELEMENT_TIMERS_MOON_CRASH, HUD_EDITOR_ELEMENT_MODE_MOVABLE_43 },
++        { HUD_EDITOR_ELEMENT_MINIGAME_COUNTER, HUD_EDITOR_ELEMENT_MODE_MOVABLE_LEFT },
++        { HUD_EDITOR_ELEMENT_RUPEE_COUNTER, HUD_EDITOR_ELEMENT_MODE_MOVABLE_LEFT },
++        { HUD_EDITOR_ELEMENT_KEY_COUNTER, HUD_EDITOR_ELEMENT_MODE_MOVABLE_LEFT },
++        { HUD_EDITOR_ELEMENT_SKULLTULA_COUNTER, HUD_EDITOR_ELEMENT_MODE_MOVABLE_LEFT },
++    };
++    for (const auto& e : sWidescreen) {
++        CVarSetInteger(hudEditorElements[e.id].modeCvar, e.mode);
++    }
++    // Under the hearts and magic, a little in from the left edge (HUD units; movable in the HUD editor)
++    CVarSetInteger(hudEditorElements[HUD_EDITOR_ELEMENT_D_PAD].xCvar, 30);
++    CVarSetInteger(hudEditorElements[HUD_EDITOR_ELEMENT_D_PAD].yCvar, 62);
++    CVarSetInteger(CVAR_HUD_SET, 1);
++    Ship::Context::GetRawInstance()->GetWindow()->GetGui()->SaveConsoleVariablesNextFrame();
 +}
 +
 +// The layout is written for the kind of controller connected (Switch or Xbox/PlayStation), and again whenever another
@@ -449,6 +506,7 @@ index 000000000..0a4b2a265
 +
 +void RegisterModernControls() {
 +    EnsureDependencies();
++    ApplyHudDefaultsOnce();
 +    COND_HOOK(OnPassPlayerInputs, true, OnPassPlayerInputs);
 +    // Cancel puts away in human form, so A no longer offers "Put Away" there.
 +    COND_VB_SHOULD(VB_SHOULD_PUTAWAY, true, {
@@ -542,13 +600,14 @@ index 000000000..1b9cf8c7e
 +#endif
 diff --git a/mm/2s2h/Enhancements/Controls/ModernControlsGlyphs.cpp b/mm/2s2h/Enhancements/Controls/ModernControlsGlyphs.cpp
 new file mode 100644
-index 000000000..ae55283e0
+index 000000000..32b0a2786
 --- /dev/null
 +++ b/mm/2s2h/Enhancements/Controls/ModernControlsGlyphs.cpp
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,103 @@
 +#include "ModernControls.h"
 +
 +#include <SDL2/SDL.h>
++#include <libultraship/bridge/consolevariablebridge.h>
 +#include <string>
 +
 +// Which button icons to show: those of the first connected gamepad's family. The icons are textures in 2ship.o2r
@@ -556,7 +615,19 @@ index 000000000..ae55283e0
 +
 +using ModernControls::Glyph;
 +
++// The player's choice under "Controller Type" (0 Auto, then Xbox, PlayStation, Switch), for a pad that reports
++// itself as another kind than its face buttons say.
++#define CVAR_CONTROLLER_TYPE "gModernControls.ControllerType"
++
++static int DetectedFamily(void);
++
 +extern "C" int ModernControls_ConnectedFamily(void) {
++    int detected = DetectedFamily();
++    int chosen = CVarGetInteger(CVAR_CONTROLLER_TYPE, 0);
++    return (detected < 0 || chosen <= 0) ? detected : chosen - 1;
++}
++
++static int DetectedFamily(void) {
 +    for (int i = 0; i < SDL_NumJoysticks(); i++) {
 +        if (!SDL_IsGameController(i)) {
 +            continue;
@@ -1263,7 +1334,7 @@ index ec8b8d0b7..4f8e2202f 100644
                      prevG = msgCtx->textColorG;
                      prevB = msgCtx->textColorB;
 diff --git a/mm/src/code/z_parameter.c b/mm/src/code/z_parameter.c
-index 94b238475..cd024892d 100644
+index 94b238475..1d479b02a 100644
 --- a/mm/src/code/z_parameter.c
 +++ b/mm/src/code/z_parameter.c
 @@ -23,6 +23,7 @@
@@ -1274,7 +1345,7 @@ index 94b238475..cd024892d 100644
  #include <libultraship/bridge/gfxbridge.h>
  #include <libultraship/bridge/consolevariablebridge.h>
  
-@@ -5995,8 +5996,35 @@ void Interface_DrawItemButtons(PlayState* play) {
+@@ -5995,8 +5996,42 @@ void Interface_DrawItemButtons(PlayState* play) {
          }
      }
  
@@ -1296,9 +1367,16 @@ index 94b238475..cd024892d 100644
 +            gDPLoadTextureBlock_4b(OVERLAY_DISP++, sCUpLabelTextures[gSaveContext.options.language], G_IM_FMT_IA, 32,
 +                                   12, 0, G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMIRROR | G_TX_WRAP, G_TX_NOMASK,
 +                                   G_TX_NOMASK, G_TX_NOLOD, G_TX_NOLOD);
-+            // Centred on the D-pad Right icon (sDpadItemIconLeft/Top for D_RIGHT, 16x16)
-+            gSPTextureRectangle(OVERLAY_DISP++, (295 + 8 - 16) << 2, (63 + 8 - 6) << 2, (295 + 8 + 16) << 2,
-+                                (63 + 8 + 6) << 2, G_TX_RENDERTILE, 0, 0, 1 << 10, 1 << 10);
++            // Centred on the D-pad Right icon (sDpadItemIconLeft/Top for D_RIGHT, 16x16), moved with the HUD editor's D-pad
++            s16 tatlLeft = 295 + 8 - 16, tatlTop = 63 + 8 - 6, tatlWidth = 32, tatlHeight = 12;
++            s16 tatlDsdx = 1 << 10, tatlDtdy = 1 << 10;
++            HudEditor_SetActiveElement(HUD_EDITOR_ELEMENT_D_PAD);
++            if (HudEditor_ShouldOverrideDraw()) {
++                HudEditor_ModifyDrawValues(&tatlLeft, &tatlTop, &tatlWidth, &tatlHeight, &tatlDsdx, &tatlDtdy);
++            }
++            hudEditorActiveElement = HUD_EDITOR_ELEMENT_NONE;
++            gSPWideTextureRectangle(OVERLAY_DISP++, tatlLeft << 2, tatlTop << 2, (tatlLeft + tatlWidth) << 2,
++                                    (tatlTop + tatlHeight) << 2, G_TX_RENDERTILE, 0, 0, tatlDsdx, tatlDtdy);
 +        }
 +        if (interfaceCtx->tatlCalling && (--sCUpTimer == 0)) {
 +            sCUpInvisible ^= 1;
@@ -1312,7 +1390,7 @@ index 94b238475..cd024892d 100644
          if (sCUpInvisible == 0) {
              // C-Up Button Texture, Color & Label (Tatl Text)
              gDPPipeSync(OVERLAY_DISP++);
-@@ -6502,6 +6530,46 @@ void Interface_DrawBButtonIcons(PlayState* play) {
+@@ -6502,6 +6537,52 @@ void Interface_DrawBButtonIcons(PlayState* play) {
  /**
   * Draws the icons and ammo for each of the C buttons
   */
@@ -1337,8 +1415,14 @@ index 94b238475..cd024892d 100644
 +    gDPLoadTextureBlock(OVERLAY_DISP++, gEquippedItemOutlineTex, G_IM_FMT_IA, G_IM_SIZ_8b, 32, 32, 0,
 +                        G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMIRROR | G_TX_CLAMP, G_TX_NOMASK, G_TX_NOMASK, G_TX_NOLOD,
 +                        G_TX_NOLOD);
-+    gSPTextureRectangle(OVERLAY_DISP++, left << 2, top << 2, (left + size) << 2, (top + size) << 2, G_TX_RENDERTILE, 0,
-+                        0, (32 << 10) / size, (32 << 10) / size);
++    s16 width = size, height = size, dsdx = (32 << 10) / size, dtdy = (32 << 10) / size;
++    HudEditor_SetActiveElement(HUD_EDITOR_ELEMENT_C_RIGHT); // the square moves with the HUD editor's C-Right
++    if (HudEditor_ShouldOverrideDraw()) {
++        HudEditor_ModifyDrawValues(&left, &top, &width, &height, &dsdx, &dtdy);
++    }
++    hudEditorActiveElement = HUD_EDITOR_ELEMENT_NONE;
++    gSPWideTextureRectangle(OVERLAY_DISP++, left << 2, top << 2, (left + width) << 2, (top + height) << 2,
++                            G_TX_RENDERTILE, 0, 0, dsdx, dtdy);
 +
 +    // The icon and the ammo, drawn as C-Right's (its place) with C-Left's item, then C-Right given back
 +    BUTTON_ITEM_EQUIP(0, EQUIP_SLOT_C_RIGHT) = BUTTON_ITEM_EQUIP(0, EQUIP_SLOT_C_LEFT);
@@ -1359,7 +1443,7 @@ index 94b238475..cd024892d 100644
  void Interface_DrawCButtonIcons(PlayState* play) {
      InterfaceContext* interfaceCtx = &play->interfaceCtx;
  
-@@ -9349,6 +9417,21 @@ void Interface_Draw(PlayState* play) {
+@@ -9349,6 +9430,21 @@ void Interface_Draw(PlayState* play) {
  
          Gfx_SetupDL39_Overlay(play->state.gfxCtx);
  
@@ -1381,7 +1465,7 @@ index 94b238475..cd024892d 100644
          Interface_DrawItemButtons(play);
  
          if (player->transformation == GET_PLAYER_FORM) {
-@@ -9356,12 +9439,29 @@ void Interface_Draw(PlayState* play) {
+@@ -9356,12 +9452,29 @@ void Interface_Draw(PlayState* play) {
          }
          Interface_DrawCButtonIcons(play);
  

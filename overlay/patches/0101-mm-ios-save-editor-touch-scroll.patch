@@ -1,0 +1,121 @@
+--- a/mm/2s2h/DeveloperTools/SaveEditor.cpp	2026-12-11 18:49:18
++++ b/mm/2s2h/DeveloperTools/SaveEditor.cpp	2026-12-11 18:52:26
+@@ -23,7 +23,22 @@
+ #include <functions.h>
+ #include "overlays/actors/ovl_En_Test4/z_en_test4.h"
+ #include "overlays/actors/ovl_Obj_Tokei_Step/z_obj_tokei_step.h"
++#ifdef __IOS__
++// SOH_IOS (Modern Controls fork, overlay 0101): a vertical drag over the Save Editor scrolls the panel under the
++// finger, as overlay 0020 does for the menu.
++extern "C" float SohIos_TakeMenuScrollFor(float winX, float winW);
++static void SohIos_SaveEditorTouchScroll() {
++    float dy = SohIos_TakeMenuScrollFor(ImGui::GetWindowPos().x, ImGui::GetWindowSize().x);
++    if (dy != 0.0f) {
++        ImGui::SetScrollY(ImGui::GetScrollY() - dy);
++    }
++}
++#else
++static void SohIos_SaveEditorTouchScroll() {
++}
++#endif
+ 
++
+ extern PlayState* gPlayState;
+ extern SaveContext gSaveContext;
+ extern TexturePtr gItemIcons[131];
+@@ -370,6 +385,7 @@
+     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 3.0f);
+     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 8.0f));
+     ImGui::BeginChild("generalTab", ImVec2(0, 0), true);
++    SohIos_SaveEditorTouchScroll();
+ 
+     UIWidgets::BeginCardLayout({ .columnsPerRow = 2, .minColumnWidth = 420.0f });
+ 
+@@ -848,6 +864,7 @@
+     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 8.0f));
+     // Group left side in a child for a scroll bar
+     ImGui::BeginChild("leftSide##items", ImVec2(0, 0), ImGuiChildFlags_AutoResizeX);
++    SohIos_SaveEditorTouchScroll();
+     ImGui::BeginGroup();
+     ImGui::BeginChild("itemsBox",
+                       ImVec2(INV_GRID_WIDTH * 6 + INV_GRID_PADDING * 2,
+@@ -876,6 +893,7 @@
+ 
+     ImGui::SameLine();
+     ImGui::BeginChild("equipsBox", ImVec2(0, 0), true);
++    SohIos_SaveEditorTouchScroll();
+     if (UIWidgets::Button("Give All##items")) {
+         for (int32_t i = 0; i <= SLOT_MASK_FIERCE_DEITY; i++) {
+             if (i >= SLOT_BOTTLE_1 && i <= SLOT_BOTTLE_6) {
+@@ -1217,6 +1235,7 @@
+     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 3.0f);
+     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 8.0f));
+     ImGui::BeginChild("questTab", ImVec2(0, 0), true);
++    SohIos_SaveEditorTouchScroll();
+ 
+     if (UIWidgets::Button("Give All##items", { .size = UIWidgets::Sizes::Inline, .color = UIWidgets::Colors::Green })) {
+         for (int32_t i = QUEST_REMAINS_ODOLWA; i <= QUEST_BOMBERS_NOTEBOOK; i++) {
+@@ -1255,6 +1274,7 @@
+         }
+     }
+     ImGui::BeginChild("leftColumn", ImVec2(ImGui::GetWindowWidth() / 2, 0));
++    SohIos_SaveEditorTouchScroll();
+     ImGui::SeparatorText("Boss Remains");
+     for (int32_t i = QUEST_REMAINS_ODOLWA; i <= QUEST_REMAINS_TWINMOLD; i++) {
+         QuestItem slot = static_cast<QuestItem>(i);
+@@ -1340,6 +1360,7 @@
+     ImGui::EndChild();
+     ImGui::SameLine();
+     ImGui::BeginChild("rightColumn", ImVec2(0, 0));
++    SohIos_SaveEditorTouchScroll();
+     ImGui::SeparatorText("Gold Skulltula Tokens");
+     int OceanSkullTokens = Inventory_GetSkullTokenCount(SCENE_KINDAN2);
+     int SwampSkullTokens = Inventory_GetSkullTokenCount(SCENE_KINSTA1);
+@@ -1380,6 +1401,7 @@
+     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 8.0f));
+     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
+     ImGui::BeginChild("dungeonTab", ImVec2(0, 0), true);
++    SohIos_SaveEditorTouchScroll();
+ 
+     for (int i = DUNGEON_SCENE_INDEX_WOODFALL_TEMPLE; i <= DUNGEON_SCENE_INDEX_STONE_TOWER_TEMPLE; i++) {
+         std::string stray_id = "Stray" + std::to_string(i);
+@@ -1547,6 +1569,7 @@
+     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 3.0f);
+     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 8.0f));
+     ImGui::BeginChild("playerTab", ImVec2(0, 0), true);
++    SohIos_SaveEditorTouchScroll();
+ 
+     if (gPlayState) {
+         Player* player = GET_PLAYER(gPlayState);
+@@ -1762,6 +1785,7 @@
+ 
+ std::unordered_map<s16, const char*> sceneList = {
+ #include "tables/scene_table.h"
++
+ };
+ 
+ #undef DEFINE_SCENE
+@@ -1775,6 +1799,7 @@
+     UIWidgets::PopStyleSlider();
+ 
+     ImGui::BeginChild("regSliders", ImVec2(0, 0), ImGuiChildFlags_Border);
++    SohIos_SaveEditorTouchScroll();
+ 
+     ImGui::Columns(2, nullptr, false);
+     ImGui::SetColumnWidth(0, 100.0f);
+@@ -1811,6 +1836,7 @@
+     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 3.0f);
+     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 8.0f));
+     ImGui::BeginChild("flagsBox", ImVec2(0, 0), true);
++    SohIos_SaveEditorTouchScroll();
+     static int selectedFlagSection = 0;
+     UIWidgets::Combobox("Flag Type", &selectedFlagSection, flagEditorSections,
+                         {
+@@ -2365,6 +2391,7 @@
+     }
+ 
+     ImGui::BeginChild("RandoChild");
++    SohIos_SaveEditorTouchScroll();
+     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(1.0f, 1.0f, 1.0f, 0.0f));
+     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 1.0f, 1.0f, 0.2f));
+     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(1.0f, 1.0f, 1.0f, 0.1f));
