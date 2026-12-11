@@ -281,6 +281,7 @@ extern int SohIos_IsTitleOrDemo(void);
 
 // Menu touch-scroll queue (overlay 0013/0018): mouse-free scrolling.
 extern void SohIos_QueueMenuScroll(float x, float dy);
+extern void SohIos_QueueTouchScroll(float x, float y, float dy); // overlay 0101
 
 // Rolling 1s fps from the perf probe (overlay 0008 rev4) for the HUD.
 extern void SohIos_HudStats(float* fps);
@@ -3844,7 +3845,7 @@ static NSString* SohIos_LayoutKey(NSString* label) {
     if (_routerMode == 1) {
         CGFloat dy = pnt.y - _routerLast.y;
         if (fabs(dy) >= 1.0) {
-            SohIos_QueueMenuScroll((float)pnt.x, (float)dy);
+            SohIos_QueueTouchScroll((float)pnt.x, (float)pnt.y, (float)dy); // the panel under the finger (0101)
             _routerLast = pnt;
         }
     } else if (_routerMode == 2) {

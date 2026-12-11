@@ -1,0 +1,64 @@
+--- a/mm/2s2h/BenGui/Menu.cpp	2026-12-11 19:10:18
++++ b/mm/2s2h/BenGui/Menu.cpp	2026-12-11 19:10:18
+@@ -15,6 +15,35 @@
+ #include "variables.h"
+ #include <tuple>
+ #include <ship/config/Config.h>
++
++#ifdef __IOS__
++// SOH_IOS (Modern Controls fork, overlay 0101): a vertical touch drag scrolls the innermost scrollable ImGui window
++// under the finger: a menu panel, a sub-panel inside it (the Save Editor's), or an open dropdown list. The shell
++// queues the drag (SohIos_QueueTouchScroll); it is applied once per frame from Menu::Draw and the Save Editor.
++#include <imgui_internal.h>
++static float sSohIosTouchScrollX = 0.0f, sSohIosTouchScrollY = 0.0f, sSohIosTouchScrollDy = 0.0f;
++extern "C" void SohIos_QueueTouchScroll(float x, float y, float dy) {
++    sSohIosTouchScrollX = x;
++    sSohIosTouchScrollY = y;
++    sSohIosTouchScrollDy += dy;
++}
++void SohIos_ApplyTouchScroll() {
++    if (sSohIosTouchScrollDy == 0.0f) {
++        return;
++    }
++    float dy = sSohIosTouchScrollDy;
++    sSohIosTouchScrollDy = 0.0f;
++    ImGuiWindow* hovered = nullptr;
++    ImGuiWindow* underMoving = nullptr;
++    ImGui::FindHoveredWindowEx(ImVec2(sSohIosTouchScrollX, sSohIosTouchScrollY), false, &hovered, &underMoving);
++    for (ImGuiWindow* w = hovered; w != nullptr; w = w->ParentWindow) {
++        if (w->ScrollMax.y > 0.0f) {
++            ImGui::SetScrollY(w, w->Scroll.y - dy);
++            return;
++        }
++    }
++}
++#endif
+ 
+ #include <fast/Fast3dWindow.h>
+ 
+@@ -540,6 +569,9 @@
+ }
+ 
+ void Menu::Draw() {
++#ifdef __IOS__
++    SohIos_ApplyTouchScroll(); // 0101
++#endif
+     if (!IsVisible()) {
+         return;
+     }
+--- a/mm/2s2h/DeveloperTools/SaveEditor.cpp	2026-12-11 19:10:18
++++ b/mm/2s2h/DeveloperTools/SaveEditor.cpp	2026-12-11 19:10:18
+@@ -2414,7 +2414,13 @@
+     ImGui::EndChild();
+ }
+ 
++#ifdef __IOS__
++void SohIos_ApplyTouchScroll(); // BenGui/Menu.cpp (0101): the Save Editor popped out of the menu scrolls too
++#endif
+ void SaveEditorWindow::DrawElement() {
++#ifdef __IOS__
++    SohIos_ApplyTouchScroll();
++#endif
+     UIWidgets::PushStyleTabs(UIWidgets::Colors(CVarGetInteger("gSettings.Menu.Theme", 5)));
+     if (ImGui::BeginTabBar("SaveContextTabBar", ImGuiTabBarFlags_NoCloseWithMiddleMouseButton)) {
+         if (ImGui::BeginTabItem("General")) {
