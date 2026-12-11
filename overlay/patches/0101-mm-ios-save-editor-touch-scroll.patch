@@ -119,3 +119,57 @@
      ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(1.0f, 1.0f, 1.0f, 0.0f));
      ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 1.0f, 1.0f, 0.2f));
      ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(1.0f, 1.0f, 1.0f, 0.1f));
+--- a/mm/2s2h/BenGui/Menu.cpp	2026-12-11 19:00:37
++++ b/mm/2s2h/BenGui/Menu.cpp	2026-12-11 19:00:37
+@@ -197,7 +197,11 @@
+ 
+ #ifdef __IOS__
+     {
+-        float sohIosDy = SohIos_TakeMenuScrollFor(ImGui::GetWindowPos().x, ImGui::GetWindowSize().x);
++        // Modern Controls fork (0101): only a panel that can scroll takes the drag, so a scrollable panel inside it
++        // (the Save Editor's) gets it instead
++        float sohIosDy = ImGui::GetScrollMaxY() > 0.0f
++                             ? SohIos_TakeMenuScrollFor(ImGui::GetWindowPos().x, ImGui::GetWindowSize().x)
++                             : 0.0f;
+         if (sohIosDy != 0.0f) {
+             ImGui::SetScrollY(ImGui::GetScrollY() - sohIosDy);
+         }
+@@ -812,7 +816,11 @@
+ 
+ #ifdef __IOS__
+     {
+-        float sohIosDy = SohIos_TakeMenuScrollFor(ImGui::GetWindowPos().x, ImGui::GetWindowSize().x);
++        // Modern Controls fork (0101): only a panel that can scroll takes the drag, so a scrollable panel inside it
++        // (the Save Editor's) gets it instead
++        float sohIosDy = ImGui::GetScrollMaxY() > 0.0f
++                             ? SohIos_TakeMenuScrollFor(ImGui::GetWindowPos().x, ImGui::GetWindowSize().x)
++                             : 0.0f;
+         if (sohIosDy != 0.0f) {
+             ImGui::SetScrollY(ImGui::GetScrollY() - sohIosDy);
+         }
+@@ -865,7 +873,11 @@
+ 
+ #ifdef __IOS__
+     {
+-        float sohIosDy = SohIos_TakeMenuScrollFor(ImGui::GetWindowPos().x, ImGui::GetWindowSize().x);
++        // Modern Controls fork (0101): only a panel that can scroll takes the drag, so a scrollable panel inside it
++        // (the Save Editor's) gets it instead
++        float sohIosDy = ImGui::GetScrollMaxY() > 0.0f
++                             ? SohIos_TakeMenuScrollFor(ImGui::GetWindowPos().x, ImGui::GetWindowSize().x)
++                             : 0.0f;
+         if (sohIosDy != 0.0f) {
+             ImGui::SetScrollY(ImGui::GetScrollY() - sohIosDy);
+         }
+@@ -906,7 +918,11 @@
+ 
+ #ifdef __IOS__
+     {
+-        float sohIosDy = SohIos_TakeMenuScrollFor(ImGui::GetWindowPos().x, ImGui::GetWindowSize().x);
++        // Modern Controls fork (0101): only a panel that can scroll takes the drag, so a scrollable panel inside it
++        // (the Save Editor's) gets it instead
++        float sohIosDy = ImGui::GetScrollMaxY() > 0.0f
++                             ? SohIos_TakeMenuScrollFor(ImGui::GetWindowPos().x, ImGui::GetWindowSize().x)
++                             : 0.0f;
+         if (sohIosDy != 0.0f) {
+             ImGui::SetScrollY(ImGui::GetScrollY() - sohIosDy);
+         }
