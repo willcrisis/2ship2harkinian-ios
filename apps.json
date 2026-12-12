@@ -1,0 +1,35 @@
+{
+  "name": "2 Ship Modern Controls",
+  "identifier": "com.willcrisis.2ship.moderncontrols.source",
+  "subtitle": "Majora's Mask with modern controls",
+  "description": "An unofficial fork of the 2 Ship 2 Harkinian iOS port with modern controls: one ready item and an item row, a mask slot, D-pad ocarina and Lens, and redesigned touch controls. Bring your own ROM; the app extracts it on device.",
+  "website": "https://github.com/willcrisis/2ship2harkinian-ios",
+  "tintColor": "#3E7A4E",
+  "iconURL": "https://raw.githubusercontent.com/willcrisis/2ship2harkinian-ios/modern-controls/app/ios/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
+  "apps": [
+    {
+      "name": "2 Ship Modern Controls",
+      "bundleIdentifier": "com.willcrisis.2ship.moderncontrols",
+      "developerName": "willcrisis",
+      "subtitle": "Majora's Mask with modern controls",
+      "localizedDescription": "2 Ship 2 Harkinian (Majora's Mask) with modern controls always on: hold R for the item row and use the ready item with ZR, D-pad Up for masks, Left for the ocarina, Down for the Lens of Truth, Right for Tatl. Touch controls are redesigned to match, and a Controller Type setting picks Xbox, PlayStation or Switch button glyphs. Installs alongside the original port. Ships with no game content: you supply your own Majora's Mask ROM.",
+      "iconURL": "https://raw.githubusercontent.com/willcrisis/2ship2harkinian-ios/modern-controls/app/ios/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
+      "tintColor": "#3E7A4E",
+      "category": "games",
+      "screenshotURLs": [],
+      "versions": [
+        {
+          "version": "1.1.2",
+          "buildVersion": "1",
+          "date": "2026-12-11T22:19:13Z",
+          "localizedDescription": "Modern Controls v0.1.0 (pre-release), built on 2 Ship 2 Harkinian iOS 1.1.2. Full notes: https://github.com/willcrisis/2ship2harkinian-ios/releases/tag/modern-controls-ios-v0.1.0",
+          "downloadURL": "https://github.com/willcrisis/2ship2harkinian-ios/releases/download/modern-controls-ios-v0.1.0/2ship-modern-controls-ios-v0.1.0.ipa",
+          "size": 12175952,
+          "minOSVersion": "15.0"
+        }
+      ],
+      "appPermissions": {}
+    }
+  ],
+  "news": []
+}

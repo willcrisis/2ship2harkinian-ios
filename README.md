@@ -12,8 +12,12 @@
 > (Claude) and play-tested by a person.
 >
 > **Download:** the `.ipa` in this fork's [latest release](https://github.com/willcrisis/2ship2harkinian-ios/releases),
-> installed with SideStore, AltStore or Sideloadly (iPhone and iPad; no Vision Pro build). The SideStore sources
-> listed below install the **original** port, without Modern Controls.
+> installed with SideStore, AltStore or Sideloadly (iPhone and iPad; no Vision Pro build).
+>
+> **SideStore / AltStore source for this fork:**
+> `https://raw.githubusercontent.com/willcrisis/2ship2harkinian-ios/modern-controls/apps.json`
+> (*Sources → **+** → paste the URL*). It installs as a separate app next to the original port.
+> The other sources listed below install the **original** port, without Modern Controls.
 
 Play **The Legend of Zelda: Majora's Mask** on your iPhone and Apple Vision Pro —
 the full three-day cycle with saves, the 2 Ship 2 Harkinian enhancements menu, HD/4K
