@@ -1,0 +1,15 @@
+--- a/mm/2s2h/SaveManager/SaveManager.cpp
++++ b/mm/2s2h/SaveManager/SaveManager.cpp
+@@ -67,6 +67,12 @@
+ int SaveManager_MigrateSave(nlohmann::json& j) {
+     try {
+         int version = j.value("version", 0);
++
++        // Modern Controls: the desktop build writes version 8, which only adds shipSaveInfo.persistentBunnyHood.
++        // This version ignores that field, so read the save as a 7; the desktop build upgrades it again.
++        if (version == 8 && CURRENT_SAVE_VERSION == 7) {
++            version = j["version"] = 7;
++        }
+ 
+         if (version > (int)CURRENT_SAVE_VERSION) {
+             SPDLOG_ERROR("Save version is greater than current version");
