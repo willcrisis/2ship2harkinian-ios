@@ -1,0 +1,129 @@
+Modern Controls: ZR answers "choose an item" prompts, and Start + Select opens the 2Ship menu
+(the same change as the desktop fork).
+
+diff --git a/mm/2s2h/Enhancements/Controls/ModernControls.cpp b/mm/2s2h/Enhancements/Controls/ModernControls.cpp
+index 45c8df2..321b041 100644
+--- a/mm/2s2h/Enhancements/Controls/ModernControls.cpp
++++ b/mm/2s2h/Enhancements/Controls/ModernControls.cpp
+@@ -1,6 +1,7 @@
+ #include "ModernControls.h"
+ 
+ #include <libultraship/bridge/consolevariablebridge.h>
++#include <SDL2/SDL.h>
+ #include <libultraship/libultraship.h>
+ #include <string>
+ #include "2s2h/BenPort.h"
+@@ -326,16 +327,64 @@ static void ReserveDpadSlot(u8 dpadButton, u8 slot, u8 item) {
+     }
+ }
+ 
++// ---- Start + Select opens and closes the 2Ship menu ----
++
++// Read from the pad itself: the game's own input is blocked while the menu is open, and Select is bound to nothing.
++static bool PadHolds(SDL_GameControllerButton button) {
++    for (int i = 0; i < SDL_NumJoysticks(); i++) {
++        SDL_GameController* pad = SDL_GameControllerFromInstanceID(SDL_JoystickGetDeviceInstanceID(i));
++        if (pad != nullptr && SDL_GameControllerGetButton(pad, button)) {
++            return true;
++        }
++    }
++    return false;
++}
++
++static void UpdateMenuCombo() {
++    static MenuCombo sCombo;
++    static bool sNavLent = false; // Menu Controller Navigation, turned on only while a menu opened this way is up
++    auto window = Ship::Context::GetRawInstance()->GetWindow();
++    auto menu = window->GetGui()->GetMenu();
++    if (menu == nullptr) {
++        return;
++    }
++    if (sCombo.Update(PadHolds(SDL_CONTROLLER_BUTTON_START), PadHolds(SDL_CONTROLLER_BUTTON_BACK),
++                      menu->IsVisible())) {
++        if (menu->IsVisible() != sCombo.target) {
++            if (sCombo.target && !CVarGetInteger(CVAR_IMGUI_CONTROLLER_NAV, 0)) {
++                CVarSetInteger(CVAR_IMGUI_CONTROLLER_NAV, 1);
++                sNavLent = true;
++            }
++            sCombo.target ? menu->Show() : menu->Hide();
++            window->GetMouseStateManager()->UpdateMouseCapture();
++        }
++        if (gGameState != NULL) { // this Start is the menu's, not the pause menu's
++            Input* in = CONTROLLER1(gGameState);
++            in->press.button &= ~BTN_START;
++            in->cur.button &= ~BTN_START;
++        }
++    } else if (sNavLent && !menu->IsVisible()) {
++        CVarSetInteger(CVAR_IMGUI_CONTROLLER_NAV, 0);
++        sNavLent = false;
++    }
++}
++
+ // Runs before the game's own update (OnGameStateMainStart), on this frame's input: a Start that closes the row reaches
+ // the pause menu this frame, and the right stick can be taken from the camera while the row is open.
+ static void OnGameStateMainStart() {
+     FollowControllerFamily();
++    UpdateMenuCombo();
+     if (gPlayState == NULL) {
+         return;
+     }
+     Input* in = CONTROLLER1(&gPlayState->state);
+     bool allowed = GameplayAllowsRow();
+ 
++    if (!IS_PAUSED(&gPlayState->pauseCtx) && Message_GetState(&gPlayState->msgCtx) == TEXT_STATE_PAUSE_MENU) {
++        in->press.button = TranslateItemPromptButtons(in->press.button);
++        in->cur.button = TranslateItemPromptButtons(in->cur.button);
++    }
++
+     // In the pause menu ZR equips what the cursor is on: an item as the ready item (C-Left), a mask to the mask slot.
+     PauseContext* pauseCtx = &gPlayState->pauseCtx;
+     if (IS_PAUSED(pauseCtx) && pauseCtx->state == PAUSE_STATE_MAIN && (in->press.button & BTN_CUSTOM_READY_ITEM)) {
+diff --git a/mm/2s2h/Enhancements/Controls/ModernControlsLogic.cpp b/mm/2s2h/Enhancements/Controls/ModernControlsLogic.cpp
+index d60c280..36d9be4 100644
+--- a/mm/2s2h/Enhancements/Controls/ModernControlsLogic.cpp
++++ b/mm/2s2h/Enhancements/Controls/ModernControlsLogic.cpp
+@@ -77,6 +77,21 @@ uint32_t TranslateGameplayButtons(uint32_t b) {
+     return out;
+ }
+ 
++uint32_t TranslateItemPromptButtons(uint32_t b) {
++    return (b & kBtnCustomReadyItem) ? (b | kBtnCLeft) : b;
++}
++
++bool MenuCombo::Update(bool start, bool select, bool menuVisible) {
++    if (!start && !select) {
++        active = false;
++        visibleBefore = menuVisible;
++    } else if (start && select && !active) {
++        active = true;
++        target = !visibleBefore;
++    }
++    return active;
++}
++
+ static Glyph Confirm(bool nintendo) {
+     return nintendo ? Glyph::East : Glyph::South;
+ }
+diff --git a/mm/2s2h/Enhancements/Controls/ModernControlsLogic.h b/mm/2s2h/Enhancements/Controls/ModernControlsLogic.h
+index 414dc2c..9d404c4 100644
+--- a/mm/2s2h/Enhancements/Controls/ModernControlsLogic.h
++++ b/mm/2s2h/Enhancements/Controls/ModernControlsLogic.h
+@@ -68,6 +68,18 @@ struct RepeatStepper {
+ // the keyboard's must keep working.
+ uint32_t TranslateGameplayButtons(uint32_t buttons);
+ 
++// "Choose and use an item" prompts read the pad themselves, past the gameplay translation: the ready item is C-Left.
++uint32_t TranslateItemPromptButtons(uint32_t buttons);
++
++// Start + Select: the 2Ship menu. One toggle per press, held until both are let go. The menu's state is taken from
++// before either button, as Select alone toggles it too when Menu Controller Navigation is on.
++struct MenuCombo {
++    bool visibleBefore = false;
++    bool active = false;
++    bool target = false;                                    // the menu's visibility to keep while active
++    bool Update(bool start, bool select, bool menuVisible); // returns active
++};
++
+ // Button icons (tools/make_modern_controls_icons.py draws one set per controller family). Positions, not labels:
+ // South is A on Xbox, Cross on PlayStation, B on Switch.
+ enum class Glyph { None, South, East, West, North, LB, RB, LT, RT, DRight };

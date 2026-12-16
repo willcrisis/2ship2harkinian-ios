@@ -107,7 +107,7 @@ switch. Turn it off to compare against vanilla.
 - The **2 Ship 2 Harkinian enhancements menu** — the reason these ports exist: higher
   frame rates, widescreen, and the whole quality-of-life catalogue
 - **In-app ROM extraction** — no PC tools, no companion app
-- **Game controllers** (Backbone, DualSense, Xbox…) with menu-aware navigation
+- **Game controllers** (Backbone, DualSense, Xbox…) with menu-aware navigation (Start + Select opens the menu)
 - **Touch controls** built for the game: floating analog stick, the N64 button cluster
   with C-buttons, and a **layout customizer** — drag any button, scale 70–140%,
   left-handed mirror, opacity, haptics, and **per-button hide/show** so you can drop the
