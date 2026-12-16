@@ -19,6 +19,15 @@
       "screenshotURLs": [],
       "versions": [
         {
+          "version": "1.2.0",
+          "buildVersion": "2",
+          "date": "2026-12-16T01:25:26Z",
+          "localizedDescription": "Modern Controls v0.2.0 (pre-release). Fixed: the ready item button now works when a character asks you to choose an item. Start + Select opens the menu from a controller. Saves from the desktop build now load. Full notes: https://github.com/willcrisis/2ship2harkinian-ios/releases/tag/modern-controls-ios-v0.2.0",
+          "downloadURL": "https://github.com/willcrisis/2ship2harkinian-ios/releases/download/modern-controls-ios-v0.2.0/2ship-modern-controls-ios-v0.2.0.ipa",
+          "size": 12199996,
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "1.1.2",
           "buildVersion": "1",
           "date": "2026-12-11T22:19:13Z",
