@@ -1,0 +1,508 @@
+Modern Controls, play-test feedback (the same change as the desktop fork): the item row opens with a filled
+bottle in hand, cancel leaves the bubble and fin views, item and song texts explain the row and the note buttons,
+the mask and ocarina dim where they cannot be used, a crosshair, and the target button raises the shield.
+
+diff --git a/mm/2s2h/Enhancements/Controls/ModernControls.cpp b/mm/2s2h/Enhancements/Controls/ModernControls.cpp
+index 321b04108..88524d354 100644
+--- a/mm/2s2h/Enhancements/Controls/ModernControls.cpp
++++ b/mm/2s2h/Enhancements/Controls/ModernControls.cpp
+@@ -8,6 +8,7 @@
+ #include "2s2h/GameInteractor/GameInteractor.h"
+ #include "2s2h/ShipInit.hpp"
+ #include "2s2h/BenGui/HudEditor.h"
++#include "2s2h/CustomMessage/CustomMessage.h"
+ 
+ extern "C" {
+ #include "z64.h"
+@@ -19,6 +20,15 @@ void Player_UseItem(PlayState* play, Player* player, ItemId item);
+ s32 Player_UpperAction_7(Player* thisx, PlayState* play);
+ s32 Player_UpperAction_8(Player* thisx, PlayState* play);
+ void Player_DetachHeldActor(PlayState* play, Player* thisx);
++s32 Player_UpperAction_ChangeHeldItem(Player* thisx, PlayState* play);
++s32 Player_UpperAction_3(Player* thisx, PlayState* play); // the shield, raised while targeting
++s32 Player_UpperAction_4(Player* thisx, PlayState* play); // a blow on it
++void Player_Action_67(Player* thisx, PlayState* play); // drinking
++void Player_Action_68(Player* thisx, PlayState* play); // swinging the bottle
++void Player_Action_69(Player* thisx, PlayState* play); // letting out what is in it
++void Player_Action_84(Player* thisx, PlayState* play); // a sword swing
++void func_808309CC(PlayState* play, Player* thisx);    // back to the held item's own upper body action
++void func_80123C58(Player* player);                    // back to the held item, out of the shield
+ }
+ 
+ using namespace ModernControls;
+@@ -130,10 +140,18 @@ static uint8_t EquipItemForSlot(uint8_t slot) {
+ 
+ // A bottle in use writes what it caught into the slot its C button holds when the action ends; changing the ready item
+ // meanwhile would overwrite another item.
++// Only while one is in use: the bottle stays in Link's hand afterwards, and changing the ready item then puts it away.
+ static bool ReadyItemLocked() {
+     Player* player = gPlayState != NULL ? GET_PLAYER(gPlayState) : NULL;
+-    return player != NULL && player->heldItemAction >= PLAYER_IA_BOTTLE_MIN &&
+-           player->heldItemAction <= PLAYER_IA_BOTTLE_FAIRY;
++    if (player == NULL) {
++        return false;
++    }
++    bool inUse = player->actionFunc == Player_Action_67 || player->actionFunc == Player_Action_68 ||
++                 player->actionFunc == Player_Action_69;
++    bool about = player->unk_AA5 == PLAYER_UNKAA5_5 || player->upperActionFunc == Player_UpperAction_ChangeHeldItem ||
++                 (player->stateFlags3 & PLAYER_STATE3_START_CHANGING_HELD_ITEM);
++    bool bottle = player->heldItemId >= ITEM_BOTTLE && player->heldItemId <= ITEM_OBABA_DRINK;
++    return inUse || (about && bottle);
+ }
+ 
+ void ModernControls_EquipReadySlot(uint8_t slot) {
+@@ -178,6 +196,44 @@ static bool PlayerAiming(Player* player) { // as ActiveItemOnB.cpp: aiming box,
+             (player->upperActionFunc == Player_UpperAction_7 || player->upperActionFunc == Player_UpperAction_8));
+ }
+ 
++// ---- The target button raises the shield too ----
++
++static bool ShieldRaised(Player* player) { // the shield of the targeting stance, not the crouch
++    return player->upperActionFunc == Player_UpperAction_3 || player->upperActionFunc == Player_UpperAction_4;
++}
++
++static void LowerShieldNow(Player* player) { // without its animation, so that the item or sword pressed acts at once
++    player->stateFlags1 &= ~PLAYER_STATE1_400000; // first: with it, choosing the models marks the shield as held again
++    func_80123C58(player);
++    func_808309CC(gPlayState, player);
++}
++
++static void ShieldWhileTargeting(Player* player, Input* input) {
++    constexpr uint32_t kItemButtons = BTN_B | BTN_CLEFT | BTN_CDOWN | BTN_CRIGHT | BTN_DUP | BTN_DLEFT;
++    s8 held = player->heldItemAction;
++    bool zora = player->transformation == PLAYER_FORM_ZORA;
++    bool explosive = held >= PLAYER_IA_BOMB && held <= PLAYER_IA_BOMBCHU;
++
++    ShieldContext c{};
++    c.targetHeld = input->cur.button & BTN_Z;
++    c.targeting = player->focusActor != NULL || Player_FriendlyLockOnOrParallel(player);
++    c.formGuards = zora || (player->transformation == PLAYER_FORM_HUMAN && player->currentShield != PLAYER_SHIELD_NONE);
++    c.itemPressed = input->press.button & kItemButtons;
++    c.swordBusy = (input->cur.button & BTN_B) || player->meleeWeaponState != PLAYER_MELEE_WEAPON_STATE_0 ||
++                  player->actionFunc == Player_Action_84;
++    c.itemInHand = explosive ? player->heldActor != NULL
++                             : held > PLAYER_IA_SWORD_TWO_HANDED && !(zora && held == PLAYER_IA_ZORA_BOOMERANG);
++    c.changingItem = player->unk_AA5 != PLAYER_UNKAA5_0 || player->upperActionFunc == Player_UpperAction_ChangeHeldItem ||
++                     (player->stateFlags3 & PLAYER_STATE3_START_CHANGING_HELD_ITEM);
++    c.swimming = player->stateFlags1 & PLAYER_STATE1_8000000;
++
++    if (RaiseShield(c)) {
++        input->cur.button |= BTN_R;
++    } else if (c.itemPressed && c.targetHeld && c.formGuards && ShieldRaised(player) && !(input->cur.button & BTN_R)) {
++        LowerShieldNow(player);
++    }
++}
++
+ static void OnPassPlayerInputs(Input* input) {
+     Player* player = GET_PLAYER(gPlayState);
+     uint32_t cancelPressed = input->press.button & BTN_B;
+@@ -197,15 +253,22 @@ static void OnPassPlayerInputs(Input* input) {
+         sInjectDpadUp = false;
+     }
+ 
+-    if (player == NULL || !(cancelPressed || cancelHeld)) {
++    if (player == NULL) {
+         return;
+     }
+-    // Human form only: the other forms' B is their own move, which cancel never starts.
++    ShieldWhileTargeting(player, input);
++    if (!(cancelPressed || cancelHeld)) {
++        return;
++    }
++    // The other forms' B is their own move, which cancel never starts: it only takes them out of aiming it.
+     bool human = player->transformation == PLAYER_FORM_HUMAN;
+     if (cancelPressed && human && PutBackHeldExplosive(player)) {
+         return;
+     }
+-    if (cancelPressed && human && (PlayerAiming(player) || PlayerHoldsSomething(player))) {
++    if (cancelPressed && (PlayerAiming(player) || (human && PlayerHoldsSomething(player)))) {
++        if (ShieldRaised(player)) {
++            LowerShieldNow(player);
++        }
+         // The game's own B would swing the sword on the way out of the bow or hookshot; this only puts away.
+         Player_UseItem(gPlayState, player, ITEM_NONE);
+         return;
+@@ -327,6 +390,33 @@ static void ReserveDpadSlot(u8 dpadButton, u8 slot, u8 item) {
+     }
+ }
+ 
++// Dims a D-pad item the player can't use where they are. What the game itself disables it dims already.
++extern "C" int ModernControls_DpadItemBlocked(int dpadSlot) {
++    Player* player = gPlayState != NULL ? GET_PLAYER(gPlayState) : NULL;
++    if (player == NULL || (dpadSlot != EQUIP_SLOT_D_UP && dpadSlot != EQUIP_SLOT_D_LEFT)) {
++        return false;
++    }
++    bool hands = player->stateFlags1 & (PLAYER_STATE1_CARRYING_ACTOR | PLAYER_STATE1_2000 | PLAYER_STATE1_4000 |
++                                        PLAYER_STATE1_200000); // carrying, hanging from or climbing onto something
++    bool flower = player->stateFlags3 & (PLAYER_STATE3_100 | PLAYER_STATE3_200 | PLAYER_STATE3_2000);
++    bool water = (player->stateFlags1 & PLAYER_STATE1_8000000) &&
++                 DPAD_BUTTON_ITEM_EQUIP(0, dpadSlot) != ITEM_MASK_ZORA &&
++                 !(player->currentBoots >= PLAYER_BOOTS_ZORA_UNDERWATER &&
++                   (player->actor.bgCheckFlags & BGCHECKFLAG_GROUND));
++    return hands || flower || water;
++}
++
++// Hold targeting, once (the target button is the shield too): the file select's and the menu's own setting.
++#define CVAR_HOLD_SET "gModernControls.HoldTargetSet"
++static void HoldTargetingOnce() {
++    if (!CVarGetInteger(CVAR_HOLD_SET, 0)) {
++        gSaveContext.options.zTargetSetting = 1;
++        CVarSetInteger("gSettings.ZTargetSetting", 1);
++        CVarSetInteger(CVAR_HOLD_SET, 1);
++        Ship::Context::GetRawInstance()->GetWindow()->GetGui()->SaveConsoleVariablesNextFrame();
++    }
++}
++
+ // ---- Start + Select opens and closes the 2Ship menu ----
+ 
+ // Read from the pad itself: the game's own input is blocked while the menu is open, and Select is bound to nothing.
+@@ -373,6 +463,7 @@ static void UpdateMenuCombo() {
+ // the pause menu this frame, and the right stick can be taken from the camera while the row is open.
+ static void OnGameStateMainStart() {
+     FollowControllerFamily();
++    HoldTargetingOnce();
+     UpdateMenuCombo();
+     if (gPlayState == NULL) {
+         return;
+@@ -480,6 +571,25 @@ void RegisterModernControls() {
+         }
+     });
+     COND_HOOK(OnGameStateMainStart, true, OnGameStateMainStart);
++    COND_HOOK(OnOpenText, true, [](u16* textId, bool* loadFromMessageTable) {
++        if (!*loadFromMessageTable || gPlayState == NULL || gSaveContext.options.language == LANGUAGE_JPN) {
++            return;
++        }
++        uint16_t id = *textId;
++        bool ours = (id >= 0x0014 && id <= 0x008E) || (id >= 0x1700 && id <= 0x1748) || id == 0x1B59 || id == 0x1B5A ||
++                    id == 0x09E3;
++        if (!ours) {
++            return;
++        }
++        CustomMessage::Entry entry = CustomMessage::LoadVanillaMessageTableEntry(id);
++        std::string text = ModernText(id, entry.msg);
++        if (text != entry.msg) {
++            entry.msg = text;
++            entry.autoFormat = false; // already in the game's own codes
++            CustomMessage::LoadCustomMessageIntoFont(entry);
++            *loadFromMessageTable = false;
++        }
++    });
+     COND_HOOK(OnPlayDestroy, true, []() { CloseRow(); });
+     COND_HOOK(OnSceneInit, true, [](s8, s8) { CloseRow(); });
+ }
+diff --git a/mm/2s2h/Enhancements/Controls/ModernControls.h b/mm/2s2h/Enhancements/Controls/ModernControls.h
+index 1b9cf8c7e..82eca0e14 100644
+--- a/mm/2s2h/Enhancements/Controls/ModernControls.h
++++ b/mm/2s2h/Enhancements/Controls/ModernControls.h
+@@ -29,6 +29,7 @@ extern "C" {
+ struct PlayState;
+ int ModernControls_IsOn(void);
+ void ModernControlsHud_Draw(struct PlayState* play);
++int ModernControls_DpadItemBlocked(int dpadSlot);
+ void ModernControls_DrawReadyItem(struct PlayState* play); // z_parameter.c
+ 
+ // Button icons (ModernControlsGlyphs.cpp). A glyph is ModernControls::Glyph as an int; 0 is none.
+diff --git a/mm/2s2h/Enhancements/Controls/ModernControlsGlyphs.cpp b/mm/2s2h/Enhancements/Controls/ModernControlsGlyphs.cpp
+index 32b0a2786..f60c0a3a8 100644
+--- a/mm/2s2h/Enhancements/Controls/ModernControlsGlyphs.cpp
++++ b/mm/2s2h/Enhancements/Controls/ModernControlsGlyphs.cpp
+@@ -56,9 +56,10 @@ static bool Nintendo() {
+ 
+ extern "C" const char* ModernControls_GlyphTexture(int glyph) {
+     static const char* const sFamilies[] = { "xbox", "ps", "switch" };
+-    static const char* const sNames[] = { nullptr, "south", "east", "west", "north", "lb", "rb", "lt", "rt", "dright" };
+-    static std::string sPaths[3][10];
+-    if (glyph <= (int)Glyph::None || glyph > (int)Glyph::DRight) {
++    static const char* const sNames[] = { nullptr, "south", "east", "west", "north", "lb", "rb", "lt", "rt", "dright",
++                                          "dup", "dleft", "ddown" };
++    static std::string sPaths[3][13];
++    if (glyph <= (int)Glyph::None || glyph > (int)Glyph::DDown) {
+         return nullptr;
+     }
+     int family = ModernControls_Family();
+diff --git a/mm/2s2h/Enhancements/Controls/ModernControlsHud.cpp b/mm/2s2h/Enhancements/Controls/ModernControlsHud.cpp
+index e655b637d..aff85f30f 100644
+--- a/mm/2s2h/Enhancements/Controls/ModernControlsHud.cpp
++++ b/mm/2s2h/Enhancements/Controls/ModernControlsHud.cpp
+@@ -1,4 +1,5 @@
+ #include "ModernControls.h"
++#include <libultraship/bridge/consolevariablebridge.h>
+ #include "2s2h/Enhancements/FrameInterpolation/FrameInterpolation.h"
+ 
+ extern "C" {
+@@ -10,6 +11,7 @@ extern "C" {
+ // BenPort.h declares these for C only
+ int16_t OTRGetRectDimensionFromLeftEdge(float v);
+ int16_t OTRGetRectDimensionFromRightEdge(float v);
++bool func_800B7118(Player* player);             // a bow, hookshot or bubble in hand
+ }
+ 
+ // The open row, in the middle of the screen over a darkened game: a strip of item icons that scrolls behind a fixed
+@@ -77,7 +79,42 @@ static void DrawCursor(PlayState* play) {
+     CLOSE_DISPS(play->state.gfxCtx);
+ }
+ 
++// A cross in the middle of the screen while aiming in first person, for the items the game gives no mark of its own. Not
++// for Zora's fins: their view is from behind him, and the cross would sit on his head.
++static bool WantsCrosshair(PlayState* play) {
++    Player* player = GET_PLAYER(play);
++    if (player->unk_AA5 != PLAYER_UNKAA5_3 || IS_PAUSED(&play->pauseCtx) || play->msgCtx.msgMode != MSGMODE_NONE) {
++        return false;
++    }
++    bool bow = player->heldItemAction >= PLAYER_IA_BOW && player->heldItemAction <= PLAYER_IA_BOW_LIGHT;
++    bool redDot = player->heldItemAction == PLAYER_IA_HOOKSHOT ||
++                  (bow && CVarGetInteger("gEnhancements.Graphics.BowReticle", 0)); // 2Ship's own option
++    return func_800B7118(player) && !redDot;
++}
++
++static void DrawCrosshair(PlayState* play) {
++    static const s16 sArms[][4] = { { -6, -1, -2, 1 }, { 2, -1, 6, 1 }, { -1, -6, 1, -2 }, { -1, 2, 1, 6 } };
++    OPEN_DISPS(play->state.gfxCtx);
++    gDPPipeSync(OVERLAY_DISP++);
++    gDPSetRenderMode(OVERLAY_DISP++, G_RM_XLU_SURF, G_RM_XLU_SURF2);
++    gDPSetCombineMode(OVERLAY_DISP++, G_CC_PRIMITIVE, G_CC_PRIMITIVE);
++    for (int edge = 1; edge >= 0; edge--) { // a dark edge, so that it shows on a bright wall
++        u8 shade = edge ? 0 : 255;
++        gDPPipeSync(OVERLAY_DISP++);
++        gDPSetPrimColor(OVERLAY_DISP++, 0, 0, shade, shade, shade, edge ? 110 : 220);
++        for (const auto& a : sArms) {
++            gDPFillRectangle(OVERLAY_DISP++, kCenterX + a[0] - edge, kCenterY + a[1] - edge, kCenterX + a[2] + edge,
++                             kCenterY + a[3] + edge);
++        }
++    }
++    CLOSE_DISPS(play->state.gfxCtx);
++    Gfx_SetupDL39_Overlay(play->state.gfxCtx);
++}
++
+ extern "C" void ModernControlsHud_Draw(PlayState* play) {
++    if (WantsCrosshair(play)) {
++        DrawCrosshair(play);
++    }
+     ModernRowView row = ModernControls_GetRowView();
+     if (!row.open || row.entries == nullptr || row.index < 0) {
+         return;
+diff --git a/mm/2s2h/Enhancements/Controls/ModernControlsLogic.cpp b/mm/2s2h/Enhancements/Controls/ModernControlsLogic.cpp
+index 36d9be425..3418587a2 100644
+--- a/mm/2s2h/Enhancements/Controls/ModernControlsLogic.cpp
++++ b/mm/2s2h/Enhancements/Controls/ModernControlsLogic.cpp
+@@ -121,10 +121,11 @@ Glyph TextButtonGlyph(uint8_t c, bool nintendo, bool songText) {
+     switch (c) {
+         case 0xB0: return Confirm(nintendo);  // A
+         case 0xB1: return Glyph::West;        // B: the sword
+-        case 0xB2:                            // C, and C-Down/Left/Right: items, now the ready item
+-        case 0xB7:
+-        case 0xB8:
+-        case 0xB9: return Glyph::RT;
++        case 0xB2: return Glyph::RT;          // C: items, now the ready item
++        case 0xB3: return Glyph::RB;          // N64 L: unused by the game's texts; the item row in ModernText's
++        case 0xB7: return Glyph::DDown;       // the C-arrows only named item slots, which ModernText rewrites
++        case 0xB8: return Glyph::DLeft;
++        case 0xB9: return Glyph::DUp;
+         case 0xB4: return Glyph::LB;          // R: the shield
+         case 0xB5: return Glyph::LT;          // Z: target
+         case 0xB6: return Glyph::DRight;      // C-Up: Tatl
+@@ -141,6 +142,121 @@ bool IsSongText(const uint8_t* chars, size_t count) {
+     return notes >= 3;
+ }
+ 
++static void ReplaceAll(std::string& s, const std::string& from, const std::string& to) {
++    for (size_t i = 0; (i = s.find(from, i)) != std::string::npos; i += to.size()) {
++        s.replace(i, from.size(), to);
++    }
++}
++
++// A literal with NULs in it: 0x00 is the "default colour" code.
++template <size_t N> static std::string Raw(const char (&s)[N]) {
++    return std::string(s, N - 1);
++}
++
++static std::string RowHelp(const std::string& itOrThem) {
++    return Raw("Hold \xB3 to open the \x04item row\x00,\x11pick ") + itOrThem + " and let go.";
++}
++
++// "Set it to <C-arrows> on the Select Item Screen."
++static void ReplaceEquipHelp(std::string& msg) {
++    const std::string end = Raw(" Screen\x00.");
++    for (const char* what : { "it", "them" }) {
++        const std::string start = std::string("Set ") + what + " to ";
++        size_t i = msg.find(start);
++        size_t j = i == std::string::npos ? i : msg.find(end, i);
++        if (j != std::string::npos && j - i < 80) {
++            msg.replace(i, j + end.size() - i, RowHelp(what));
++        }
++    }
++}
++
++static const char kNotes[] = "\xB0\xB7\xB9\xB8\xB6"; // low to high, as the staff's buttons
++
++std::string ModernText(uint16_t id, std::string msg) {
++    if (id == 0x1B59 || id == 0x1B5A) { // learning a song
++        return std::string("Play it with ") + kNotes + ".\xBF";
++    }
++    if (id == 0x004C) { // the ocarina
++        size_t i = msg.find("Set it to ");
++        size_t j = msg.find(" to stop.");
++        if (i != std::string::npos && j != std::string::npos) {
++            msg.replace(i, j + 9 - i, Raw("Press \xB8 to take it out.\x11\x12Play it with ") + kNotes + ".");
++        }
++        return msg;
++    }
++    if (id == 0x1700) {
++        size_t i = msg.find("Play it with ");
++        if (i != std::string::npos) {
++            msg = msg.substr(0, i) + "Take it out with \xB8.\x11\x12Play it with " + kNotes + ".\xBF";
++        }
++        return msg;
++    }
++    if (id == 0x0042 || id == 0x170E) { // the Lens of Truth
++        ReplaceAll(msg, "Set it to ", "Press ");
++        ReplaceAll(msg, "\xB2", "\xB7");
++        return msg;
++    }
++    bool gotMask = id >= 0x0078 && id <= 0x008E;
++    if (gotMask || (id >= 0x1732 && id <= 0x1748)) {
++        ReplaceAll(msg, Raw("Press \x01START\x00 and set it to "), "Set it to ");
++        size_t i = msg.find("Set it to ");
++        size_t j = i == std::string::npos ? i : msg.find(Raw(" Screen\x00."), i);
++        if (j != std::string::npos) {
++            msg.replace(i, j + 9 - i, Raw("Hold \xB9 to open the \x04mask row\x00,\x11pick it and let go."));
++        }
++        ReplaceAll(msg, "\xB2", "\xB9");
++        size_t end = msg.rfind('\xBF');
++        if (gotMask && i == std::string::npos && end != std::string::npos) {
++            // As the game breaks its own boxes: a full one (four lines) with 0x10, others with a new line and 0x12
++            size_t box = msg.find_last_of("\x10\x12", end);
++            bool full = std::count(msg.begin() + (box == std::string::npos ? 0 : box), msg.begin() + end, '\x11') >= 3;
++            msg = msg.substr(0, end) + (full ? "\x10" : "\x11\x12") + "Hold \xB9 to choose another mask.\xBF";
++        }
++        return msg;
++    }
++    if (id == 0x005E || id == 0x1716) { // a bottled fairy works by itself
++        ReplaceAll(msg, Raw("Set it to \x04\xB2\x00 to keep it by your\x11side."), "It will wait in its bottle.");
++        return msg;
++    }
++    if (id == 0x0059) { // the first potion, bottle included
++        size_t i = msg.find(Raw("On the \x04Select Item Screen"));
++        size_t j = msg.find("Button to use it.");
++        if (i != std::string::npos && j != std::string::npos) {
++            msg.replace(i, j + 17 - i, RowHelp("it") + "\x11Then press \xB2 to use it.");
++        }
++        return msg;
++    }
++    if (id == 0x09E3) { // the swamp cruise
++        ReplaceAll(msg, "Please set your pictograph box to\x11\xB2, then press \xB2 to look\x11through it.",
++                   "Please hold \xB3 to pick your\x11pictograph box, then press \xB2\x11to look through it.");
++        return msg;
++    }
++    if ((id >= 0x0014 && id <= 0x0043) || (id >= 0x1701 && id <= 0x1731)) {
++        ReplaceEquipHelp(msg);
++        for (const std::string& c : { Raw("\x04\xB2\x00"), Raw("\x04\xB2 \x00"), std::string("\xB2") }) {
++            std::string gap = c.find(' ') == std::string::npos ? " " : "";
++            ReplaceAll(msg, "Set it to " + c + gap + "to equip it.", RowHelp("it"));
++            ReplaceAll(msg, "Set it to " + c + gap + "to use it.", RowHelp("it") + " Use it with \xB2.");
++            ReplaceAll(msg, "Set it to " + c + gap + "to power up your\x11" "arrows.",
++                       "Pick it in the item row (hold \xB3)\x11to power up your arrows.");
++            ReplaceAll(msg, "Set it to " + c + gap + "to power\x11up your arrows.",
++                       "Pick it in the item row (hold \xB3)\x11to power up your arrows.");
++            // the lines that follow, broken again to fit the box
++            ReplaceAll(msg, "arrows. Things will heat up when\x11they hit!", "arrows. Things\x11will heat up when they hit!");
++            ReplaceAll(msg, "arrows. The light of justice shall\x11target evil!",
++                       "arrows. The\x11light of justice shall target evil!");
++            ReplaceAll(msg, "Set to it to " + c + gap + "to arm", "Equip it with " + c + gap + "to arm");
++            ReplaceAll(msg, "Set it to " + c + gap + "to arm", "Equip it with " + c + gap + "to arm");
++        }
++    }
++    return msg;
++}
++
++bool RaiseShield(const ShieldContext& c) {
++    return c.targetHeld && c.targeting && c.formGuards && !c.itemPressed && !c.swordBusy && !c.itemInHand &&
++           !c.changingItem && !c.swimming;
++}
++
+ bool PassCancel(const CancelContext& c) {
+     return c.holdingItem || c.aiming || c.firstPerson || c.onDekuFlower || c.formSpecialState || c.ocarinaOut;
+ }
+diff --git a/mm/2s2h/Enhancements/Controls/ModernControlsLogic.h b/mm/2s2h/Enhancements/Controls/ModernControlsLogic.h
+index 9d404c4e2..72634e361 100644
+--- a/mm/2s2h/Enhancements/Controls/ModernControlsLogic.h
++++ b/mm/2s2h/Enhancements/Controls/ModernControlsLogic.h
+@@ -4,6 +4,7 @@
+ #include <cstddef>
+ #include <cstdint>
+ #include <functional>
++#include <string>
+ #include <vector>
+ 
+ namespace ModernControls {
+@@ -82,7 +83,7 @@ struct MenuCombo {
+ 
+ // Button icons (tools/make_modern_controls_icons.py draws one set per controller family). Positions, not labels:
+ // South is A on Xbox, Cross on PlayStation, B on Switch.
+-enum class Glyph { None, South, East, West, North, LB, RB, LT, RT, DRight };
++enum class Glyph { None, South, East, West, North, LB, RB, LT, RT, DRight, DUp, DLeft, DDown };
+ 
+ // The icon for a text button symbol (0xB0 A ... 0xBB), or None to keep the game's own. In song text the A and
+ // C-arrow symbols are ocarina notes; elsewhere they are the buttons the modern layout put those actions on.
+@@ -92,6 +93,24 @@ Glyph OcarinaNoteGlyph(int buttonIndex, bool nintendo);
+ // A message that writes three or more note symbols (A and the C-arrows) is a song.
+ bool IsSongText(const uint8_t* chars, size_t count);
+ 
++// The game's item, mask and song texts, rewritten for the item row, the D-pad's own items and the note buttons; any
++// other message comes back as it was. msg is the raw message, control codes included. In these texts 0xB3 stands for
++// the item row button and 0xB9, 0xB8 and 0xB7 for D-pad Up, Left and Down: the rewrites leave no C-arrow in use.
++std::string ModernText(uint16_t textId, std::string msg);
++
++// Holding the target button also raises the shield.
++struct ShieldContext {
++    bool targetHeld;
++    bool targeting;    // locked on or facing ahead since last frame; before that the shield would be a crouch
++    bool formGuards;   // human with a shield, or Zora: the others curl up and can't move
++    bool itemPressed;  // sword, item, mask or ocarina pressed now
++    bool swordBusy;    // swinging, or its button is held
++    bool itemInHand;   // a drawn item other than a sword
++    bool changingItem; // between items, or using one
++    bool swimming;
++};
++bool RaiseShield(const ShieldContext& c);
++
+ // When cancel's N64 B may reach the game: only to back out of something.
+ struct CancelContext {
+     bool holdingItem;
+diff --git a/mm/src/code/z_message_nes.c b/mm/src/code/z_message_nes.c
+index 44f3dd1cd..fe99974e2 100644
+--- a/mm/src/code/z_message_nes.c
++++ b/mm/src/code/z_message_nes.c
+@@ -935,6 +935,7 @@ void Message_DrawTextNES(PlayState* play, Gfx** gfxP, u16 textDrawPos) {
+                     msgCtx->textColorG = glyphG;
+                     msgCtx->textColorB = glyphB;
+                     Message_DrawTextCharIA8(play, (TexturePtr)ModernControls_GlyphTexture(modernGlyph), &gfx);
++                    msgCtx->textPosX += 2; // wider than the game's own button, which would cover what follows
+                     msgCtx->textColorR = prevR;
+                     msgCtx->textColorG = prevG;
+                     msgCtx->textColorB = prevB;
+diff --git a/mm/src/code/z_parameter.c b/mm/src/code/z_parameter.c
+index f4ad3ad3c..f6f658271 100644
+--- a/mm/src/code/z_parameter.c
++++ b/mm/src/code/z_parameter.c
+@@ -9449,7 +9449,20 @@ void Interface_Draw(PlayState* play) {
+ 
+         // #region 2S2H [Dpad]
+         if (CVarGetInteger("gEnhancements.Dpad.DpadEquips", 0)) {
++            // 2S2H [Modern Controls] The mask and the ocarina are dimmed, as the game dims a disabled button, also where
++            // Link can't use them
++            DpadInterface* dpad = &interfaceCtx->shipInterface.dpad;
++            s16 modernSavedDUpAlpha = dpad->dUpAlpha;
++            s16 modernSavedDLeftAlpha = dpad->dLeftAlpha;
++            if (ModernControls_DpadItemBlocked(EQUIP_SLOT_D_UP)) {
++                dpad->dUpAlpha = MIN(dpad->dUpAlpha, 70);
++            }
++            if (ModernControls_DpadItemBlocked(EQUIP_SLOT_D_LEFT)) {
++                dpad->dLeftAlpha = MIN(dpad->dLeftAlpha, 70);
++            }
+             Interface_DrawDButtonIcons(play);
++            dpad->dUpAlpha = modernSavedDUpAlpha;
++            dpad->dLeftAlpha = modernSavedDLeftAlpha;
+         }
+         // #endregion
+ 
