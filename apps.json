@@ -19,6 +19,15 @@
       "screenshotURLs": [],
       "versions": [
         {
+          "version": "1.3.0",
+          "buildVersion": "3",
+          "date": "2026-12-17T16:26:26Z",
+          "localizedDescription": "Modern Controls v0.3.0 (pre-release). Holding Target also raises the shield. A crosshair for the bow and the Deku bubble. Texts explain the item row and the note buttons. Fixed: the item row after filling a bottle, and leaving the bubble view. Full notes: https://github.com/willcrisis/2ship2harkinian-ios/releases/tag/modern-controls-ios-v0.3.0",
+          "downloadURL": "https://github.com/willcrisis/2ship2harkinian-ios/releases/download/modern-controls-ios-v0.3.0/2ship-modern-controls-ios-v0.3.0.ipa",
+          "size": 12189885,
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "1.2.0",
           "buildVersion": "2",
           "date": "2026-12-16T01:25:26Z",
