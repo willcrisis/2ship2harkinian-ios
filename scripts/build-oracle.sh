@@ -10,7 +10,7 @@ BUILD="$ROOT/oracle/build-cmake"
 # Modern Controls: the button icons are packed into 2ship.o2r here, so they are the one addition the oracle allows.
 ICONS="mm/assets/custom/textures/modern_controls"
 mkdir -p "$VENDOR/$ICONS"
-cp "$ROOT/overlay/files/$ICONS/"*.png "$VENDOR/$ICONS/"
+cp "$ROOT/overlay/files/$ICONS/"* "$VENDOR/$ICONS/" # HD texture resources, packed as they are
 if [[ -n "$(git -C "$VENDOR" status --porcelain -- . ":(exclude)$ICONS" 2>/dev/null)" ]]; then
     echo "FATAL: vendor tree is dirty — the oracle must build from PRISTINE upstream." >&2
     echo "       The overlay is applied. Reset it first:" >&2
