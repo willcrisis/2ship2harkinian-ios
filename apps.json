@@ -19,6 +19,15 @@
       "screenshotURLs": [],
       "versions": [
         {
+          "version": "1.5.0",
+          "buildVersion": "6",
+          "date": "2026-12-22T20:47:47Z",
+          "localizedDescription": "Modern Controls v0.5.0 (pre-release). Move while aiming (drag on empty screen to aim), first-person views start where the camera points, and the menu works with a controller. Full notes: https://github.com/willcrisis/2ship2harkinian-ios/releases/tag/modern-controls-ios-v0.5.0",
+          "downloadURL": "https://github.com/willcrisis/2ship2harkinian-ios/releases/download/modern-controls-ios-v0.5.0/2ship-modern-controls-ios-v0.5.0.ipa",
+          "size": 12200603,
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "1.4.1",
           "buildVersion": "5",
           "date": "2026-12-22T16:13:16Z",
