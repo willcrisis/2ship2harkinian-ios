@@ -6,8 +6,9 @@
 > Modern Controls is this fork's only control scheme: one ready item on ZR chosen from an item row, masks on D-pad Up,
 > the ocarina, Lens of Truth and Tatl on the D-pad, and button icons that match your controller. The touch layout
 > follows it: Action, Sword, Cancel and Swap on the right, Use (ready item) and Items (hold, slide to pick), a
-> Mask/Ocarina/Lens/Tatl pad, and Shield and Target on the left. The mod's code is
-> `overlay/patches/0100-mm-modern-controls.patch` and its icons are in `overlay/files/`; it comes from
+> Mask/Ocarina/Lens/Tatl pad, and Shield and Target on the left. While you aim an item with Use, the left stick
+> moves Link, and a drag on empty screen (or the right stick) aims. The mod's code is
+> `overlay/patches/01*-mm-modern-controls*.patch` and its icons are in `overlay/files/`; it comes from
 > [willcrisis/2ship2harkinian](https://github.com/willcrisis/2ship2harkinian), where it is written with AI assistance
 > (Claude) and play-tested by a person.
 >

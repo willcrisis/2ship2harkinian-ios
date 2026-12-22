@@ -1,0 +1,330 @@
+Modern Controls: the 2Ship menu works with a controller: the D-pad moves between tabs, sections and settings,
+L and R change tab, cancel goes back and closes (the same change as the desktop fork).
+
+--- a/mm/2s2h/BenGui/Menu.cpp	2026-12-22 16:31:43
++++ b/mm/2s2h/BenGui/Menu.cpp	2026-12-22 16:32:05
+@@ -15,6 +15,7 @@
+ #include "variables.h"
+ #include <tuple>
+ #include <ship/config/Config.h>
++#include <ship/controller/controldeck/ControlDeck.h>
+ 
+ #ifdef __IOS__
+ // SOH_IOS (Modern Controls fork, overlay 0101): a vertical touch drag scrolls the innermost scrollable ImGui window
+@@ -195,6 +196,7 @@
+                                                                          : ImGuiCol_Button),
+                                     3.0f);
+     UIWidgets::RenderText(pos, label.c_str(), ImGui::FindRenderedTextEnd(label.c_str()), true);
++    ImGui::RenderNavCursor(bb, sidebarId);
+     return pressed;
+ }
+ 
+@@ -217,12 +219,13 @@
+                                     3.0f);
+     pos += style.FramePadding;
+     UIWidgets::RenderText(pos, label.c_str(), ImGui::FindRenderedTextEnd(label.c_str()), true);
++    ImGui::RenderNavCursor(bb, headerId);
+     return pressed;
+ }
+ 
+ uint32_t Menu::DrawSearchResults(std::string& menuSearchText) {
+     auto menuThemeIndex = static_cast<UIWidgets::Colors>(CVarGetInteger("gSettings.Menu.Theme", defaultThemeIndex));
+-    ImGui::BeginChild("Search Results");
++    ImGui::BeginChild("Search Results", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+ 
+ #ifdef __IOS__
+     {
+@@ -568,11 +571,106 @@
+     }
+ }
+ 
++// ---- The menu on a controller ----
++// While the menu covers the game, a controller drives it and the game gets no input, whatever Menu Controller
++// Navigation says (that setting still covers the popped-out menu). The panels are NavFlattened, so the D-pad moves
++// between them freely.
++#define MENU_GAME_INPUT_BLOCK_ID 95237930
++static bool sPadFocusSection = false; // put the focus on the selected sidebar entry
++static bool sPadFocusTab = false;     // or on the selected tab
++static bool sPadBusy = false; // last frame, cancel belonged to a widget, a popup, a boxed panel or another window
++
++static bool PadPressed(ImGuiKey key) {
++    return !sPadBusy && ImGui::IsKeyPressed(key, false);
++}
++
++// Not ImGui::FocusItem(): its request is lost when the item that had the focus is drawn later in the same frame.
++static void PadFocusLastItem(bool showCursor) {
++    ImGuiContext& g = *GImGui;
++    showCursor |= g.NavCursorVisible;
++    ImGui::SetFocusID(g.LastItemData.ID, g.CurrentWindow);
++    ImGui::ScrollToItem(ImGuiScrollFlags_KeepVisibleEdgeX | ImGuiScrollFlags_KeepVisibleEdgeY);
++    g.NavInitResult.ID = 0;
++    ImGui::SetNavCursorVisible(showCursor);
++}
++
++// ImGui goes to whatever is closest. Here the menu's three parts (tabs, sections, settings) are kept apart: Up out of
++// the settings or the sections goes to the selected tab, Left out of the settings to the selected section, and Down
++// stays in its part and column. ImGui also only moves sideways to something on the same row, and the sections and the
++// settings beside them rarely line up, so a sideways move that finds nothing is tried again on the next frames from the
++// panel's edge with a taller and taller row, until it reaches the nearest item of another panel.
++static float sPadReach = 0.0f;
++static float sPadReachTop = 0.0f; // never up to the tabs
++static float sPadReachX = 0.0f;   // the panel's edge
++
++static void PadReachRow() { // before the menu's items are drawn, and scored
++    ImGuiContext& g = *GImGui;
++    if (sPadReach > 0.0f && g.NavMoveSubmitted && (g.NavMoveFlags & ImGuiNavMoveFlags_Forwarded)) {
++        ImRect& row = g.NavScoringRect;
++        float top = std::min(row.Min.y, std::max(row.Min.y - sPadReach, sPadReachTop));
++        float bottom = row.Max.y + sPadReach;
++        float extra = (bottom - top) / 3; // ImGui scores the middle 60% of the row
++        row.Min.y = top - extra;
++        row.Max.y = bottom + extra;
++        row.Min.x = row.Max.x = sPadReachX;
++    } else {
++        sPadReach = 0.0f;
++    }
++}
++
++static void PadSteer(ImGuiWindow* menu, ImGuiWindow* block, ImGuiWindow* header, ImGuiWindow* sidebar) { // after them
++    ImGuiContext& g = *GImGui;
++    float reach = sPadReach;
++    sPadReach = 0.0f;
++    ImGuiWindow* from = g.NavWindow;
++    if (!g.NavMoveSubmitted || g.NavMoveDir == ImGuiDir_None || from == nullptr || from->RootWindowForNav != menu ||
++        from == header || from == block) { // the quit, reset and close buttons are the block's own
++        return;
++    }
++    ImGuiWindow* to = g.NavMoveResultLocal.ID != 0   ? g.NavMoveResultLocal.Window
++                      : g.NavMoveResultOther.ID != 0 ? g.NavMoveResultOther.Window
++                                                     : nullptr;
++    bool leavesPart = to != nullptr && to != from &&
++                      (to == header || to == block || to == sidebar || from == sidebar ||
++                       std::fabs(to->Pos.x - from->Pos.x) > 100.0f); // another column
++    if (g.NavMoveDir == ImGuiDir_Left || g.NavMoveDir == ImGuiDir_Right) {
++        // From the sections, a further column does not count while the first one has anything
++        bool skips = to != nullptr && from == sidebar && to->Pos.x > sidebar->Pos.x + sidebar->Size.x * 1.5f;
++        if ((to == nullptr || skips) && reach < menu->Size.y) {
++            sPadReach = reach == 0.0f ? 50.0f : reach * 2;
++            sPadReachTop = sidebar->Pos.y;
++            sPadReachX = g.NavMoveDir == ImGuiDir_Left ? from->Pos.x : from->Pos.x + from->Size.x;
++            ImGui::NavMoveRequestForward(g.NavMoveDir, g.NavMoveClipDir, g.NavMoveFlags, g.NavMoveScrollFlags);
++        } else if (to == sidebar && from != sidebar) {
++            ImGui::NavMoveRequestCancel();
++            sPadFocusSection = true;
++        }
++    } else if (leavesPart) {
++        ImGui::NavMoveRequestCancel();
++        sPadFocusTab = g.NavMoveDir == ImGuiDir_Up;
++    }
++}
++
+ void Menu::Draw() {
+ #ifdef __IOS__
+     SohIos_ApplyTouchScroll(); // 0101
+ #endif
++    ImGuiContext& g = *GImGui;
++    auto window = Ship::Context::GetRawInstance()->GetWindow();
++    auto deck = Ship::Context::GetRawInstance()->GetControlDeck();
++    bool covers = IsVisible() && !(CVarGetInteger("gSettings.Menu.Popout", 0) && allowPopout);
++    if (covers) {
++        g.IO.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
++        deck->BlockGameInput(MENU_GAME_INPUT_BLOCK_ID);
++        if (PadPressed(ImGuiKey_NavGamepadCancel)) {
++            ToggleVisibility();
++            window->GetMouseStateManager()->UpdateMouseCapture();
++        }
++    } else if (!ImGui::IsKeyDown(ImGuiKey_GamepadFaceDown) && !ImGui::IsKeyDown(ImGuiKey_GamepadFaceRight)) {
++        deck->UnblockGameInput(MENU_GAME_INPUT_BLOCK_ID); // not while the press that closed the menu is still held
++    }
+     if (!IsVisible()) {
++        sPadBusy = false;
+         return;
+     }
+     DrawElement();
+@@ -647,6 +745,10 @@
+     ImGui::PushFont(OTRGlobals::Instance->fontStandardLargest);
+     ImGuiContext& g = *GImGui;
+     ImGuiWindow* window = g.CurrentWindow;
++    if (ImGui::IsWindowAppearing() && !CVarGetInteger("gSettings.Menu.SearchAutofocus", 0)) {
++        sPadFocusSection = true;
++    }
++    PadReachRow();
+     ImGuiStyle& style = ImGui::GetStyle();
+     windowHeight = window->WorkRect.GetHeight();
+     windowWidth = window->WorkRect.GetWidth();
+@@ -657,6 +759,16 @@
+     if (GetVectorIndexOf(menuOrder, headerIndex) == menuOrder.size()) {
+         headerIndex = menuOrder.at(0);
+     }
++    // L and R turn to the previous and the next tab
++    int turn = !popout ? PadPressed(ImGuiKey_GamepadR1) - PadPressed(ImGuiKey_GamepadL1) : 0;
++    if (turn != 0) {
++        size_t count = menuOrder.size();
++        headerIndex = menuOrder.at((GetVectorIndexOf(menuOrder, headerIndex) + count + turn) % count);
++        menuSearch.Clear();
++        CVarSetString(headerCvar, headerIndex.c_str());
++        CVarSave();
++        sPadFocusSection = true;
++    }
+     ImVec2 pos = window->DC.CursorPos;
+     float centerX = pos.x + windowWidth / 2 - (style.ItemSpacing.x * (menuEntries.size() + 1));
+     std::vector<ImVec2> headerSizes;
+@@ -686,8 +798,10 @@
+     pos += window->WorkRect.GetSize() / 2 - menuSize / 2;
+     ImGui::SetNextWindowPos(pos);
+     ImGui::BeginChild("Menu Block", menuSize,
+-                      ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysAutoResize,
++                      ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysAutoResize |
++                          ImGuiChildFlags_NavFlattened,
+                       ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoScrollbar);
++    ImGuiWindow* blockWindow = g.CurrentWindow;
+ 
+     std::unordered_map<std::string, SidebarEntry>* sidebar;
+     float headerHeight = headerSizes.at(0).y + style.FramePadding.y * 2;
+@@ -705,8 +819,10 @@
+     }
+     bool autoFocus = CVarGetInteger("gSettings.Menu.SearchAutofocus", 0);
+     ImGui::BeginChild("Header Selection", headerSelSize,
+-                      ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysAutoResize,
++                      ImGuiChildFlags_AutoResizeX | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysAutoResize |
++                          ImGuiChildFlags_NavFlattened,
+                       ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_HorizontalScrollbar);
++    ImGuiWindow* headerWindow = g.CurrentWindow;
+     uint8_t curIndex = 0;
+     for (auto& label : menuOrder) {
+         if (curIndex != 0) {
+@@ -726,6 +842,10 @@
+             CVarSave();
+             nextIndex = label;
+         }
++        if (sPadFocusTab && headerIndex == label) {
++            sPadFocusTab = false;
++            PadFocusLastItem(true);
++        }
+         if (headerIndex != label) {
+             ImGui::PopStyleColor();
+         }
+@@ -840,7 +960,9 @@
+     float topY = pos.y;
+     ImGui::SetNextWindowSizeConstraints({ sidebarWidth, 0 }, { sidebarWidth, columnHeight });
+     ImGui::BeginChild((menuEntries.at(headerIndex).label + " Section").c_str(), { sidebarWidth, columnHeight * 3 },
+-                      ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysAutoResize, ImGuiWindowFlags_NoTitleBar);
++                      ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysAutoResize | ImGuiChildFlags_NavFlattened,
++                      ImGuiWindowFlags_NoTitleBar);
++    ImGuiWindow* sidebarWindow = g.CurrentWindow;
+ 
+ #ifdef __IOS__
+     {
+@@ -864,6 +986,12 @@
+             CVarSave();
+             nextIndex = sidebarLabel;
+         }
++        if (sPadFocusSection && sectionIndex == sidebarLabel) {
++            sPadFocusSection = false;
++            // Only a controller shows where the focus is; a mouse or a finger does not need it
++            PadFocusLastItem(ImGui::IsKeyDown(ImGuiKey_GamepadStart) || ImGui::IsKeyDown(ImGuiKey_GamepadBack) ||
++                             turn != 0);
++        }
+         if (sectionIndex != sidebarLabel) {
+             ImGui::PopStyleColor();
+         }
+@@ -892,8 +1020,8 @@
+     if (!useColumns || (headerSearch && menuSearchText.length() > 0)) {
+         ImGui::SameLine();
+         ImGui::SetNextWindowSizeConstraints({ sectionWidth, 0 }, { sectionWidth, columnHeight });
+-        ImGui::BeginChild(sectionMenuId.c_str(), { sectionWidth, windowHeight * 4 }, ImGuiChildFlags_AutoResizeY,
+-                          ImGuiWindowFlags_NoTitleBar);
++        ImGui::BeginChild(sectionMenuId.c_str(), { sectionWidth, windowHeight * 4 },
++                          ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoTitleBar);
+ 
+ #ifdef __IOS__
+     {
+@@ -933,7 +1061,8 @@
+             std::string sectionId = fmt::format("{} Column {}", sectionMenuId, i);
+             if (useColumns) {
+                 ImGui::SetNextWindowSizeConstraints({ columnWidth, 0 }, { columnWidth, columnHeight });
+-                ImGui::BeginChild(sectionId.c_str(), { columnWidth, windowHeight * 4 }, ImGuiChildFlags_AutoResizeY,
++                ImGui::BeginChild(sectionId.c_str(), { columnWidth, windowHeight * 4 },
++                                  ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_NavFlattened,
+                                   ImGuiWindowFlags_NoTitleBar);
+ 
+ #ifdef __IOS__
+@@ -975,6 +1104,9 @@
+     if (freshOpen) {
+         freshOpen = false;
+     }
++    PadSteer(window, blockWindow, headerWindow, sidebarWindow);
++    sPadBusy = g.ActiveId != 0 || g.OpenPopupStack.Size > 0 ||
++               (g.NavWindow != nullptr && g.NavWindow->RootWindowForNav != window);
+     ImGui::End();
+ }
+ } // namespace Ship
+--- a/mm/2s2h/Enhancements/Controls/ModernControls.cpp	2026-12-22 16:31:43
++++ b/mm/2s2h/Enhancements/Controls/ModernControls.cpp	2026-12-22 16:31:43
+@@ -436,7 +436,6 @@
+ 
+ static void UpdateMenuCombo() {
+     static MenuCombo sCombo;
+-    static bool sNavLent = false; // Menu Controller Navigation, turned on only while a menu opened this way is up
+     auto window = Ship::Context::GetRawInstance()->GetWindow();
+     auto menu = window->GetGui()->GetMenu();
+     if (menu == nullptr) {
+@@ -445,10 +444,6 @@
+     if (sCombo.Update(PadHolds(SDL_CONTROLLER_BUTTON_START), PadHolds(SDL_CONTROLLER_BUTTON_BACK),
+                       menu->IsVisible())) {
+         if (menu->IsVisible() != sCombo.target) {
+-            if (sCombo.target && !CVarGetInteger(CVAR_IMGUI_CONTROLLER_NAV, 0)) {
+-                CVarSetInteger(CVAR_IMGUI_CONTROLLER_NAV, 1);
+-                sNavLent = true;
+-            }
+             sCombo.target ? menu->Show() : menu->Hide();
+             window->GetMouseStateManager()->UpdateMouseCapture();
+         }
+@@ -457,9 +452,6 @@
+             in->press.button &= ~BTN_START;
+             in->cur.button &= ~BTN_START;
+         }
+-    } else if (sNavLent && !menu->IsVisible()) {
+-        CVarSetInteger(CVAR_IMGUI_CONTROLLER_NAV, 0);
+-        sNavLent = false;
+     }
+ }
+ 
+--- a/mm/2s2h/Rando/Menu.cpp	2026-12-22 16:31:43
++++ b/mm/2s2h/Rando/Menu.cpp	2026-12-22 16:31:44
+@@ -564,7 +564,7 @@
+ }
+ 
+ static void DrawGeneralTab() {
+-    ImGui::BeginChild("randoSettings");
++    ImGui::BeginChild("randoSettings", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+     ImGui::PushStyleColor(ImGuiCol_Text, DIM_TEXT_COLOR);
+     ImGui::TextWrapped(
+         "Explore the menus for various enhancements and time savers; most are not enabled by default in Rando.");
+@@ -621,7 +621,7 @@
+ 
+ static void DrawLogicConditionsTab() {
+     f32 columnWidth = ImGui::GetContentRegionAvail().x / 2 - (ImGui::GetStyle().ItemSpacing.x * 2);
+-    ImGui::BeginChild("randoLogicColumn1", ImVec2(columnWidth, 0));
++    ImGui::BeginChild("randoLogicColumn1", ImVec2(columnWidth, 0), ImGuiChildFlags_NavFlattened);
+     if (UIWidgets::CVarCombobox("Logic", Rando::StaticData::Options[RO_LOGIC].cvar, &logicOptions)) {
+         ClearIncompatibleSetting();
+     }
+@@ -647,7 +647,7 @@
+     UIWidgets::CVarCombobox("Trials Access", Rando::StaticData::Options[RO_ACCESS_TRIALS].cvar, &accessTrialsOptions);
+     ImGui::EndChild();
+     ImGui::SameLine();
+-    ImGui::BeginChild("randoLogicColumn2", ImVec2(columnWidth, 0));
++    ImGui::BeginChild("randoLogicColumn2", ImVec2(columnWidth, 0), ImGuiChildFlags_NavFlattened);
+ 
+     UIWidgets::CVarSliderInt("Majora Access Remains Required",
+                              Rando::StaticData::Options[RO_ACCESS_MAJORA_REMAINS_COUNT].cvar,
+@@ -1582,7 +1582,7 @@
+ static void DrawHintsTab() {
+     f32 columnWidth = ImGui::GetContentRegionAvail().x / 3 - (ImGui::GetStyle().ItemSpacing.x * 2);
+     f32 halfHeight = ImGui::GetContentRegionAvail().y / 2 - (ImGui::GetStyle().ItemSpacing.y * 2);
+-    ImGui::BeginChild("randoHintsColumn1", ImVec2(columnWidth, 0));
++    ImGui::BeginChild("randoHintsColumn1", ImVec2(columnWidth, 0), ImGuiChildFlags_NavFlattened);
+     CVarCheckbox(
+         "Spider House", Rando::StaticData::Options[RO_HINTS_SPIDER_HOUSES].cvar,
+         CheckboxOptions(

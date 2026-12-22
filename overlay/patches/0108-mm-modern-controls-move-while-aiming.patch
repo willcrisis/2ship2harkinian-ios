@@ -1,0 +1,198 @@
+Modern Controls: the left stick walks while a ready item (bow, hookshot, pictograph box) is aimed, and first person
+starts where the camera points (the same change as the desktop fork). On the touch screen a drag aims (after 0044).
+
+diff --git a/mm/2s2h/Enhancements/Controls/ModernControls.cpp b/mm/2s2h/Enhancements/Controls/ModernControls.cpp
+index bf2cf47..be30ece 100644
+--- a/mm/2s2h/Enhancements/Controls/ModernControls.cpp
++++ b/mm/2s2h/Enhancements/Controls/ModernControls.cpp
+@@ -120,6 +120,13 @@ extern "C" int ModernControls_IsOn(void) {
+     return 1; // this fork's only control scheme
+ }
+ 
++extern "C" int ModernControls_RightStickAims(void) {
++#ifdef __IOS__
++    return 1; // without a controller, a drag on the screen aims
++#endif
++    return ModernControls_ConnectedFamily() >= 0; // a keyboard alone has no right stick, and aims with the left one
++}
++
+ // ---- The ready item (C-Left; Majora's shares C-button items across forms) ----
+ 
+ static uint8_t sPrevReadySlot = SLOT_NONE;
+diff --git a/mm/2s2h/Enhancements/Controls/ModernControls.h b/mm/2s2h/Enhancements/Controls/ModernControls.h
+index 82eca0e..49d47a5 100644
+--- a/mm/2s2h/Enhancements/Controls/ModernControls.h
++++ b/mm/2s2h/Enhancements/Controls/ModernControls.h
+@@ -28,6 +28,7 @@ extern "C" {
+ 
+ struct PlayState;
+ int ModernControls_IsOn(void);
++int ModernControls_RightStickAims(void); // z_player.c: so the left one is free to walk
+ void ModernControlsHud_Draw(struct PlayState* play);
+ int ModernControls_DpadItemBlocked(int dpadSlot);
+ void ModernControls_DrawReadyItem(struct PlayState* play); // z_parameter.c
+diff --git a/mm/src/overlays/actors/ovl_player_actor/z_player.c b/mm/src/overlays/actors/ovl_player_actor/z_player.c
+index 2e947e0..3062a1b 100644
+--- a/mm/src/overlays/actors/ovl_player_actor/z_player.c
++++ b/mm/src/overlays/actors/ovl_player_actor/z_player.c
+@@ -48,6 +48,7 @@
+ #include "2s2h/BenPort.h"
+ #include "2s2h/GameInteractor/GameInteractor.h"
+ #include "2s2h/CustomMessage/CustomMessage.h"
++#include "2s2h/Enhancements/Controls/ModernControls.h"
+ #include <libultraship/bridge/consolevariablebridge.h>
+ 
+ void Player_Init(Actor* thisx, PlayState* play);
+@@ -7919,6 +7920,15 @@ PlayerAnimationHeader* D_8085D1F8[] = {
+     &gPlayerAnim_link_normal_take_out, // Hold up cutscene item; "this item doesn't work here"
+ };
+ 
++// Modern Controls: first person starts where the camera points, not where Link faces.
++void ModernControls_FaceCameraDirection(PlayState* play, Player* this) {
++    Camera* camera = GET_ACTIVE_CAM(play);
++
++    this->actor.focus.rot.x = Math_Vec3f_Pitch(&camera->eye, &camera->at);
++    this->actor.focus.rot.y = Math_Vec3f_Yaw(&camera->eye, &camera->at);
++    this->actor.shape.rot.y = this->yaw = this->actor.focus.rot.y;
++}
++
+ s32 Player_ActionHandler_13(Player* this, PlayState* play) {
+     PlayerBottle bottleAction;
+ 
+@@ -8079,6 +8089,7 @@ s32 Player_ActionHandler_13(Player* this, PlayState* play) {
+                         Player_SetAction(play, this, Player_Action_43, 1);
+                         this->av2.actionVar2 = 13;
+                         func_80836D8C(this);
++                        ModernControls_FaceCameraDirection(play, this);
+                         if (this->unk_AA5 == PLAYER_UNKAA5_2) {
+                             play->actorCtx.flags |= ACTORCTX_FLAG_PICTO_BOX_ON;
+                         }
+@@ -13512,6 +13523,42 @@ void Player_Destroy(Actor* thisx, PlayState* play) {
+     func_80831454(this);
+ }
+ 
++// Modern Controls: with an item on the ready item's button (bow, hookshot, pictograph box), the left stick walks and
++// the right one aims. Not with what other buttons aim (Deku bubble, Zora fins, looking around), nor in the archery
++// games.
++bool ModernControls_WalksWhileAiming(Player* this) {
++    return (this->actionFunc == Player_Action_43) && !(this->stateFlags1 & PLAYER_STATE1_8000000) &&
++           (((this->unk_AA5 == PLAYER_UNKAA5_3) && (this->transformation == PLAYER_FORM_HUMAN)) ||
++            (this->unk_AA5 == PLAYER_UNKAA5_2)) &&
++           ModernControls_RightStickAims();
++}
++
++// Link's own walk (speed, slopes, deep sand and snow), towards where he aims plus the stick's angle.
++void ModernControls_WalkWhileAiming(PlayState* play, Player* this) {
++    s8 aiming = this->unk_AA5;
++    f32 speedTarget;
++    s16 yawTarget;
++    f32 velX = Math_SinS(this->yaw) * this->speedXZ;
++    f32 velZ = Math_CosS(this->yaw) * this->speedXZ;
++
++    this->unk_AA5 = PLAYER_UNKAA5_0; // no stick movement is given otherwise
++    Player_CalcSpeedAndYawFromControlStick(play, this, &speedTarget, &yawTarget, SPEED_MODE_CURVED);
++    this->unk_AA5 = aiming;
++
++    yawTarget += this->actor.focus.rot.y;
++    Math_StepToF(&velX, Math_SinS(yawTarget) * speedTarget, 1.5f);
++    Math_StepToF(&velZ, Math_CosS(yawTarget) * speedTarget, 1.5f);
++    this->speedXZ = sqrtf(SQ(velX) + SQ(velZ));
++    if (this->speedXZ > 0.0f) {
++        this->yaw = Math_Atan2S(velX, velZ);
++    }
++    func_8083EA44(this, this->speedXZ / 4.5f); // footsteps
++}
++
++#ifdef __IOS__
++void SohIos_TouchLookTick(float* x, float* y);
++#endif
++
+ s32 Ship_HandleFirstPersonAiming(PlayState* play, Player* this, s32 arg2) {
+     s16 var_s0;
+     s32 stickX = 0;
+@@ -13519,8 +13566,10 @@ s32 Ship_HandleFirstPersonAiming(PlayState* play, Player* this, s32 arg2) {
+     float gyroX = 0.0f;
+     float gyroY = 0.0f;
+ 
+-    if (!(CVarGetInteger("gEnhancements.Camera.FirstPerson.MoveInFirstPerson", 0) &&
+-          CVarGetInteger("gEnhancements.Camera.FirstPerson.RightStickEnabled", 0))) {
++    bool walks = ModernControls_WalksWhileAiming(this);
++
++    if (!walks && !(CVarGetInteger("gEnhancements.Camera.FirstPerson.MoveInFirstPerson", 0) &&
++                    CVarGetInteger("gEnhancements.Camera.FirstPerson.RightStickEnabled", 0))) {
+         s32 leftStickX = sPlayerControlInput->rel.stick_x; // -60 to 60
+         s32 leftStickY = sPlayerControlInput->rel.stick_y; // -60 to 60
+ 
+@@ -13553,13 +13602,24 @@ s32 Ship_HandleFirstPersonAiming(PlayState* play, Player* this, s32 arg2) {
+         stickY += rightStickY * CVarGetFloat("gEnhancements.Camera.FirstPerson.RightStickSensitivityY", 1.0f);
+     }
+ 
++#ifdef __IOS__
++    // Modern Controls: a drag on empty screen aims, as it turns the camera (overlay 0044), so the touch stick can walk
++    float dragX = 0.0f;
++    float dragY = 0.0f;
++    SohIos_TouchLookTick(&dragX, &dragY);
++    gyroX -= dragX * GameInteractor_InvertControl(GI_INVERT_FIRST_PERSON_RIGHT_STICK_X);
++    gyroY += dragY * GameInteractor_InvertControl(GI_INVERT_FIRST_PERSON_RIGHT_STICK_Y);
++#endif
++
+     stickX = CLAMP(stickX, -60, 60);
+     stickY = CLAMP(stickY, -60, 60);
+ 
+     if (!func_800B7128(this) && !func_8082EF20(this) && !arg2) { // First person without weapon
+         var_s0 = stickY * 0xF0;
+-        if (CVarGetInteger("gEnhancements.Camera.FirstPerson.DisableFirstPersonAutoCenterView", 0) ||
+-            CVarGetInteger("gEnhancements.Camera.FirstPerson.GyroEnabled", 0)) {
++        if (walks) { // the view stays where it is aimed, as with a weapon
++            this->actor.focus.rot.x += stickY * 0x10;
++        } else if (CVarGetInteger("gEnhancements.Camera.FirstPerson.DisableFirstPersonAutoCenterView", 0) ||
++                   CVarGetInteger("gEnhancements.Camera.FirstPerson.GyroEnabled", 0)) {
+             this->actor.focus.rot.x += var_s0 * 0.1f;
+         } else {
+             Math_SmoothStepToS(&this->actor.focus.rot.x, var_s0, 0xE, 0xFA0, 0x1E);
+@@ -13593,7 +13653,7 @@ s32 Ship_HandleFirstPersonAiming(PlayState* play, Player* this, s32 arg2) {
+                                 (this->actionFunc == Player_Action_80) || // Riding swamp boat (non-archery)
+                                 (this->actionFunc == Player_Action_81);   // Bow minigames
+ 
+-    if (!playerMovementLocked && CVarGetInteger("gEnhancements.Camera.FirstPerson.MoveInFirstPerson", 0) &&
++    if (!walks && !playerMovementLocked && CVarGetInteger("gEnhancements.Camera.FirstPerson.MoveInFirstPerson", 0) &&
+         CVarGetInteger("gEnhancements.Camera.FirstPerson.RightStickEnabled", 0)) {
+         f32 movementSpeed = 8.25f; // account for form
+         if (GameInteractor_Should(VB_CONSIDER_BUNNY_HOOD_EQUIPPED, this->currentMask == PLAYER_MASK_BUNNY, this)) {
+@@ -16409,9 +16469,13 @@ void Player_Action_42(Player* this, PlayState* play) {
+ }
+ 
+ void Player_Action_43(Player* this, PlayState* play) {
++    bool walks = ModernControls_WalksWhileAiming(this);
++
+     if (this->stateFlags1 & PLAYER_STATE1_8000000) {
+         func_808475B4(this);
+         func_8084748C(this, &this->speedXZ, 0.0f, this->actor.shape.rot.y);
++    } else if (walks) {
++        ModernControls_WalkWhileAiming(play, this);
+     } else {
+         Player_DecelerateToZero(this);
+     }
+@@ -16440,7 +16504,10 @@ void Player_Action_43(Player* this, PlayState* play) {
+           Player_ActionHandler_Talk(this, play)))) {
+         func_80839ED0(this, play);
+         Audio_PlaySfx(NA_SE_SY_CAMERA_ZOOM_UP);
+-    } else if ((DECR(this->av2.actionVar2) == 0) || (this->unk_AA5 != PLAYER_UNKAA5_3)) {
++    } else if ((DECR(this->av2.actionVar2) != 0) && (this->unk_AA5 == PLAYER_UNKAA5_3)) {
++        // Modern Controls: keep the camera's direction until aiming begins, instead of levelling the view
++        this->unk_AA6_rotFlags |= UNKAA6_ROT_FOCUS_X | UNKAA6_ROT_FOCUS_Y;
++    } else {
+         if (func_801240DC(this)) {
+             this->unk_AA6_rotFlags |= UNKAA6_ROT_FOCUS_X | UNKAA6_ROT_FOCUS_Y | UNKAA6_ROT_UPPER_X;
+         } else {
+@@ -16448,7 +16515,9 @@ void Player_Action_43(Player* this, PlayState* play) {
+         }
+     }
+ 
+-    this->yaw = this->actor.shape.rot.y;
++    if (!walks) {
++        this->yaw = this->actor.shape.rot.y;
++    }
+ }
+ 
+ void Player_Action_Talk(Player* this, PlayState* play) {
