@@ -19,6 +19,15 @@
       "screenshotURLs": [],
       "versions": [
         {
+          "version": "1.5.1",
+          "buildVersion": "7",
+          "date": "2026-12-23T19:21:12Z",
+          "localizedDescription": "Modern Controls v0.5.1 (pre-release). The horse now goes where the camera points: push forward and turn the camera to steer. Full notes: https://github.com/willcrisis/2ship2harkinian-ios/releases/tag/modern-controls-ios-v0.5.1",
+          "downloadURL": "https://github.com/willcrisis/2ship2harkinian-ios/releases/download/modern-controls-ios-v0.5.1/2ship-modern-controls-ios-v0.5.1.ipa",
+          "size": 12204421,
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "1.5.0",
           "buildVersion": "6",
           "date": "2026-12-22T20:47:47Z",
