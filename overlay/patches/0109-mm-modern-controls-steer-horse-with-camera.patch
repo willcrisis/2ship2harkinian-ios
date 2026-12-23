@@ -1,0 +1,63 @@
+Modern Controls: the horse goes where the stick points as the camera sees it (the same change as the desktop fork).
+
+diff --git a/mm/src/overlays/actors/ovl_En_Horse/z_en_horse.c b/mm/src/overlays/actors/ovl_En_Horse/z_en_horse.c
+index 5ff98ab..174b394 100644
+--- a/mm/src/overlays/actors/ovl_En_Horse/z_en_horse.c
++++ b/mm/src/overlays/actors/ovl_En_Horse/z_en_horse.c
+@@ -1052,7 +1052,6 @@ void EnHorse_UpdateSpeed(EnHorse* this, PlayState* play, f32 brakeDecel, f32 bra
+     f32 stickMag;
+     s16 stickAngle;
+     s16 turn;
+-    f32 temp_f12;
+ 
+     if (!EnHorse_PlayerCanMove(this, play)) {
+         if (this->actor.speed > 8.0f) {
+@@ -1119,8 +1118,8 @@ void EnHorse_UpdateSpeed(EnHorse* this, PlayState* play, f32 brakeDecel, f32 bra
+         }
+     }
+ 
+-    temp_f12 = stickAngle * (1 / 32236.f);
+-    turn = stickAngle * temp_f12 * temp_f12 * (2.2f - (this->actor.speed * (1.0f / this->boostSpeed)));
++    // Modern Controls: the angle is now how far there is to turn, so close it evenly (it was a curve for the stick)
++    turn = stickAngle / 8;
+     turn = CLAMP(turn, -turnSpeed * (2.2f - (1.7f * this->actor.speed * (1.0f / this->boostSpeed))),
+                  turnSpeed * (2.2f - (1.7f * this->actor.speed * (1.0f / this->boostSpeed))));
+     this->actor.world.rot.y += turn;
+@@ -3685,6 +3684,26 @@ void EnHorse_StickDirection(Vec2f* curStick, f32* stickMag, s16* angle) {
+     *angle = Math_Atan2S(-curStick->x, curStick->z);
+ }
+ 
++// Modern Controls: the stick points where to go as the camera sees it, as on foot, so the horse follows the camera.
++// Turns the stick into the horse's own terms, which the rest of this file works in.
++void ModernControls_SteerWithCamera(EnHorse* this, PlayState* play) {
++    Camera* camera = GET_ACTIVE_CAM(play);
++    f32 mag = sqrtf(SQ(this->curStick.x) + SQ(this->curStick.z));
++    s16 stick = Math_Atan2S(-this->curStick.x, this->curStick.z);
++    // Not Camera_GetInputDirYaw: the riding camera holds that still while the stick is held
++    s16 angle = Math_Vec3f_Yaw(&camera->eye, &camera->at) + stick - this->actor.world.rot.y;
++
++    if (Math_CosS(stick) > -0.5f) {
++        // Only pulling the stick back brakes and reverses. Otherwise what lies behind the horse is reached by turning.
++        angle = CLAMP(angle, -0x5000, 0x5000);
++    } else if (Math_CosS(angle) <= -0.5f) {
++        // EnHorse_Reverse turns by what is missing from straight back, the other way: back up along the stick, evenly
++        angle = -0x8000 - (s16)(angle - 0x8000) / 8;
++    }
++    this->curStick.x = -Math_SinS(angle) * mag;
++    this->curStick.z = Math_CosS(angle) * mag;
++}
++
+ void EnHorse_UpdateStick(EnHorse* this, PlayState* play) {
+     Input* input = &play->state.input[this->unk_52C];
+ 
+@@ -3693,6 +3712,10 @@ void EnHorse_UpdateStick(EnHorse* this, PlayState* play) {
+     this->curStick.z = input->rel.stick_y;
+ 
+     this->curStick.x *= GameInteractor_InvertControl(GI_INVERT_HORSE_X);
++
++    if ((this->playerControlled == true) && (EnHorse_PlayerCanMove(this, play) == true)) {
++        ModernControls_SteerWithCamera(this, play);
++    }
+ }
+ 
+ void EnHorse_ResolveCollision(EnHorse* this, PlayState* play, CollisionPoly* colPoly) {
