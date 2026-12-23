@@ -19,6 +19,15 @@
       "screenshotURLs": [],
       "versions": [
         {
+          "version": "1.5.2",
+          "buildVersion": "8",
+          "date": "2026-12-23T19:46:23Z",
+          "localizedDescription": "Modern Controls v0.5.2 (pre-release). With the ocarina out, the touch buttons show the notes as the staff draws them. Fixed: touch Sword and Swap traded places with the Switch controller type. Full notes: https://github.com/willcrisis/2ship2harkinian-ios/releases/tag/modern-controls-ios-v0.5.2",
+          "downloadURL": "https://github.com/willcrisis/2ship2harkinian-ios/releases/download/modern-controls-ios-v0.5.2/2ship-modern-controls-ios-v0.5.2.ipa",
+          "size": 12206102,
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "1.5.1",
           "buildVersion": "7",
           "date": "2026-12-23T19:21:12Z",
