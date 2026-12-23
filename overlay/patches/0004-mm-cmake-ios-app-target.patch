@@ -287,9 +287,9 @@ $<TARGET_FILE_DIR> (mm/CMakeLists.txt:501-510), which lands inside the .app.
 +	<key>CFBundleIconName</key>
 +	<string>AppIcon</string>
 +	<key>CFBundleShortVersionString</key>
-+	<string>1.5.1</string>
++	<string>1.5.2</string>
 +	<key>CFBundleVersion</key>
-+	<string>7</string>
++	<string>8</string>
 +	<key>LSRequiresIPhoneOS</key>
 +	<true/>
 +	<key>UIFileSharingEnabled</key>

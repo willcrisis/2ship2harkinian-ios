@@ -279,6 +279,12 @@ extern int SohIos_IsGamePaused(void);
 // visible there so users can tune settings at the start.
 extern int SohIos_IsTitleOrDemo(void);
 
+// Modern Controls (overlay 0110): whether the ocarina is out, the kind of controller the game draws (0 Xbox,
+// 1 PlayStation, 2 Switch), and whether that kind's layout has X and Y the other way round.
+extern int SohIos_OcarinaOut(void);
+extern int ModernControls_Family(void);
+extern int SohIos_SwapsXY(void);
+
 // Menu touch-scroll queue (overlay 0013/0018): mouse-free scrolling.
 extern void SohIos_QueueMenuScroll(float x, float dy);
 extern void SohIos_QueueTouchScroll(float x, float y, float dy); // overlay 0101
@@ -2121,6 +2127,7 @@ static NSString* SohIos_LayoutKey(NSString* label);
     CGFloat _stickBaseR;  // full-deflection travel (v2: 54 = old 90 * 0.6)
     CGFloat _stickKnobR;  // knob radius (v2: 34 = old 42 * 0.8)
     CGPoint _stickKnob;   // current knob position
+    BOOL _ocarinaOut;     // the buttons read as notes
     BOOL _stickActive;
     const void* _stickTouch; // UITouch identity only (never dereferenced); synthetic ids from the bridge
     // Drag-look (D-051): one touch that landed on empty space while Free Look
@@ -2727,6 +2734,11 @@ void SohIos_RestoreWindowTo(CGSize target) {
         _lastMenuBtnVisible = menuBtn;
         changed = YES;
     }
+    BOOL ocarina = SohIos_OcarinaOut() != 0;
+    if (ocarina != _ocarinaOut) {
+        _ocarinaOut = ocarina;
+        changed = YES;
+    }
     if (popup != _popupOpen) {
         _popupOpen = popup;
         if (popup) {
@@ -2842,6 +2854,11 @@ void SohIos_RestoreWindowTo(CGSize target) {
             @"DU" : @(SDL_CONTROLLER_BUTTON_DPAD_UP), @"DL" : @(SDL_CONTROLLER_BUTTON_DPAD_LEFT),
             @"DD" : @(SDL_CONTROLLER_BUTTON_DPAD_DOWN), @"DR" : @(SDL_CONTROLLER_BUTTON_DPAD_RIGHT),
         };
+    }
+    if (SohIos_SwapsXY() && ([label isEqualToString:@"X"] || [label isEqualToString:@"Y"])) {
+        // released as pressed: the layout does not change under a finger, the menu being open to change it
+        SohIos_PadButton([label isEqualToString:@"X"] ? SDL_CONTROLLER_BUTTON_Y : SDL_CONTROLLER_BUTTON_X, down);
+        return;
     }
     NSNumber* modernButton = sModernButtons[label];
     if (modernButton != nil) {
@@ -3023,6 +3040,20 @@ static NSString* SohIos_DisplayName(NSString* label) {
         };
     }
     return sNames[label] ?: label;
+}
+
+// Modern Controls: with the ocarina out, the note buttons read as the staff draws them. nil: no use right now.
+static NSString* SohIos_OcarinaName(NSString* label) {
+    static NSDictionary<NSString*, NSArray<NSString*>*>* sNames; // Xbox, PlayStation, Switch
+    if (sNames == nil) {
+        sNames = @{
+            @"L" : @[ @"LB", @"L1", @"L" ], @"R" : @[ @"RB", @"R1", @"R" ], @"A" : @[ @"A", @"\u2715", @"A" ],
+            @"X" : @[ @"X", @"\u25A1", @"Y" ], @"Y" : @[ @"Y", @"\u25B3", @"X" ],
+            @"Z" : @[ @"\u266D", @"\u266D", @"\u266D" ], @"ZR" : @[ @"\u266F", @"\u266F", @"\u266F" ], // bend the pitch
+            @"B" : @[ @"Stop", @"Stop", @"Stop" ],
+        };
+    }
+    return sNames[label][MAX(0, MIN(2, ModernControls_Family()))];
 }
 
 // --- Layout customizer ----------------------------------------------------
@@ -3596,6 +3627,11 @@ static NSString* SohIos_LayoutKey(NSString* label) {
 // One gameplay-mode button, exactly as the single drawRect drew it.
 - (void)sohDrawButton:(SohButton)bt ctx:(CGContextRef)ctx {
     BOOL isZ = [bt.label isEqualToString:@"Z"];
+    NSString* note = _ocarinaOut ? SohIos_OcarinaName(bt.label) : nil;
+    CGContextSaveGState(ctx);
+    if (_ocarinaOut && note == nil) {
+        CGContextSetAlpha(ctx, 0.3);
+    }
     if (isZ && _zLocked) {
         // Double-tap lock engaged: unmistakably "on".
         [[UIColor colorWithRed:0.30 green:0.60 blue:1.0 alpha:0.9] setFill];
@@ -3612,8 +3648,10 @@ static NSString* SohIos_LayoutKey(NSString* label) {
     CGContextSetLineWidth(ctx, isZ && _zLocked ? 4 : 3);
     CGContextFillEllipseInRect(ctx, r);
     CGContextStrokeEllipseInRect(ctx, r);
-    NSString* name = SohIos_DisplayName(bt.label); // every button names its action
-    [self drawGlyph:name at:bt.center size:MIN(20, bt.radius * 2.2 / MAX(3, (CGFloat)name.length) * 1.6) alpha:0.95];
+    NSString* name = note ?: SohIos_DisplayName(bt.label); // every button names its action
+    CGFloat size = MIN(20, bt.radius * 2.2 / MAX(3, (CGFloat)name.length) * 1.6);
+    [self drawGlyph:name at:bt.center size:(note.length > 0 && note.length < 3 ? bt.radius * 0.95 : size) alpha:0.95];
+    CGContextRestoreGState(ctx);
 }
 
 - (void)sohDrawCanvasRole:(int)role inView:(UIView*)view {

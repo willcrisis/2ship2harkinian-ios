@@ -1,0 +1,31 @@
+Modern Controls: what the touch overlay needs to show the ocarina notes on its buttons (iOS only).
+
+diff --git a/mm/2s2h/Enhancements/Controls/ModernControls.cpp b/mm/2s2h/Enhancements/Controls/ModernControls.cpp
+index be30ece..f61b719 100644
+--- a/mm/2s2h/Enhancements/Controls/ModernControls.cpp
++++ b/mm/2s2h/Enhancements/Controls/ModernControls.cpp
+@@ -598,3 +598,24 @@ void RegisterModernControls() {
+ }
+ 
+ static RegisterShipInitFunc initFunc(RegisterModernControls);
++
++#ifdef __IOS__
++// The touch buttons (SohIosShell.m) read as notes while these can be played, here or on the pause menu's song page.
++extern "C" int SohIos_OcarinaOut(void) {
++    if (gPlayState == NULL) {
++        return 0;
++    }
++    int msg = gPlayState->msgCtx.msgMode;
++    PauseContext* pause = &gPlayState->pauseCtx;
++    return (msg >= MSGMODE_OCARINA_STARTING && msg <= MSGMODE_SCARECROW_SPAWN_DEMONSTRATION) ||
++           (pause->state == PAUSE_STATE_MAIN &&
++            (IS_PAUSE_MAIN_STATE_SONG_PROMPT(pause) || pause->mainState == PAUSE_MAIN_STATE_SONG_PLAYBACK ||
++             pause->mainState == PAUSE_MAIN_STATE_SONG_PLAYBACK_INIT));
++}
++
++// The Switch layout expects a pad that names X and Y by their labels; the touch buttons are named by position.
++extern "C" int SohIos_SwapsXY(void) {
++    return ModernControls_Family() == MODERN_FAMILY_SWITCH &&
++           SDL_GetHintBoolean(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, SDL_TRUE);
++}
++#endif
